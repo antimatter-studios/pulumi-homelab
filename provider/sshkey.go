@@ -148,10 +148,10 @@ type keyOnDisk struct {
 }
 
 func sshKeyReadCommand(path string) string {
-	return "test -f " + shellQuote(path) + " || exit 9; " +
-		"cat " + shellQuote(path+".pub") + "; echo '" + fingerprintMarker + "'; " +
-		"ssh-keygen -lf " + shellQuote(path+".pub") + " 2>/dev/null || true; echo '" + statMarker + "'; " +
-		"stat -c '%a|%U|%G' " + shellQuote(path) + " " + shellQuote(path+".pub") + " 2>/dev/null || true"
+	return whenFilePresent(path,
+		"cat "+shellQuote(path+".pub")+" && echo '"+fingerprintMarker+"' && "+
+			"ssh-keygen -lf "+shellQuote(path+".pub")+" && echo '"+statMarker+"' && "+
+			"stat -c '%a|%U|%G' "+shellQuote(path)+" "+shellQuote(path+".pub"))
 }
 
 func parseKeyOnDisk(out string) keyOnDisk {
@@ -161,15 +161,9 @@ func parseKeyOnDisk(out string) keyOnDisk {
 }
 
 func readSshKey(ctx context.Context, m *machine, path string) (*keyOnDisk, error) {
-	asked, err := m.ask(ctx, m.escalate(sshKeyReadCommand(path)))
-	if err != nil {
+	asked, err := m.commandResult(ctx, "cat / ssh-keygen -lf / stat", m.escalate(sshKeyReadCommand(path)))
+	if err != nil || asked.out == "" {
 		return nil, err
-	}
-	if asked.code == 9 {
-		return nil, nil
-	}
-	if asked.code != 0 {
-		return nil, fmt.Errorf("could not read the key at %s: %s", path, jscompat.Trim(asked.err))
 	}
 	read := parseKeyOnDisk(asked.out)
 	return &read, nil
@@ -313,7 +307,11 @@ func (SshKey) Update(ctx context.Context, req infer.UpdateRequest[SshKeyArgs, Ss
 	return infer.UpdateResponse[SshKeyState]{Output: state}, err
 }
 
-// Diff replaces a different path or algorithm. An algorithm change at the same path deletes first.
+// Diff replaces a different path or algorithm. An algorithm change at the same path deletes first,
+// on purpose (#131, kept by decision on #159), where the TypeScript created first: a key of the new
+// type cannot be generated at a path the old key still occupies, so create-first would fail, or
+// overwrite the old pair before Pulumi deletes it. A new type is a new key: the old public key
+// stops working wherever it was authorised.
 func (SshKey) Diff(_ context.Context, req infer.DiffRequest[SshKeyArgs, SshKeyState]) (p.DiffResponse, error) {
 	old, a := req.State, req.Inputs
 	keyType := orDefault(a.Type, "ed25519")

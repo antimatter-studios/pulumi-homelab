@@ -2,7 +2,11 @@ package homelab
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/antimatter-studios/pulumi-homelab/provider/remote"
@@ -42,6 +46,26 @@ func (m *machine) must(ctx context.Context, command string) (string, error) {
 		return "", err
 	}
 	return m.check(command, r)
+}
+
+// runWithSecretInput passes data on stdin and discards remote diagnostics that might
+// echo it. A marker lets the shell skip the sudo password if sudo did not read it.
+func (m *machine) runWithSecretInput(ctx context.Context, command string, stdin []byte) (int, error) {
+	if m.cfg.Escalation == "sudo-password" {
+		var nonce [16]byte
+		if _, err := rand.Read(nonce[:]); err != nil {
+			return 0, err
+		}
+		marker := "pulumi-homelab-" + hex.EncodeToString(nonce[:])
+		command = "while IFS= read -r line; do [ \"$line\" = " + shellQuote(marker) +
+			" ] && break; done; " + command
+		stdin = append([]byte(m.cfg.SudoPassword+"\n"+marker+"\n"), stdin...)
+	}
+	_, _, code, err := m.runner.Run(ctx, m.escalate(command), stdin)
+	if err != nil {
+		return code, errors.New("the connection failed")
+	}
+	return code, nil
 }
 
 // feed runs a command as root with data on its stdin, and fails on a non-zero exit. The command
@@ -140,4 +164,45 @@ func asRoot(command string) string {
 // shellQuote quotes a string so a shell treats it as one argument, whatever is in it.
 func shellQuote(text string) string {
 	return "'" + strings.ReplaceAll(text, "'", `'\''`) + "'"
+}
+
+// commandResult reports exit status without including arguments or remote output,
+// either of which can contain credentials or configuration data.
+func (m *machine) commandResult(ctx context.Context, name, command string, accepted ...int) (ran, error) {
+	result, err := m.ask(ctx, command)
+	if err != nil {
+		return ran{}, err
+	}
+	if result.code != 0 && !slices.Contains(accepted, result.code) {
+		return ran{}, fmt.Errorf("%s on %s failed (exit %d)", name, m.describe(), result.code)
+	}
+	return result, nil
+}
+
+// filePresenceFunction checks for directory entries, including dangling symlinks.
+// Check the nearest existing ancestor before treating a failed test as absence.
+const filePresenceFunction = `file_present() {
+    [ -e "$1" ] || [ -L "$1" ] || {
+        p=$1
+        while :; do
+            case "$p" in
+                */*) p=${p%/*}; p=${p:-/} ;;
+                *) p=. ;;
+            esac
+            if [ -d "$p" ]; then
+                [ -x "$p" ] || return 2
+                return 1
+            fi
+            if [ -e "$p" ]; then return 1; fi
+            if [ -L "$p" ] || [ "$p" = / ] || [ "$p" = . ]; then return 2; fi
+        done
+    }
+}
+`
+
+// whenFilePresent skips a read when its backing directory entry is absent.
+func whenFilePresent(path, command string) string {
+	return filePresenceFunction + "file_present " + shellQuote(path) +
+		`; case $? in 1) exit 0 ;; 0) ;; *) exit 2 ;; esac
+` + command
 }

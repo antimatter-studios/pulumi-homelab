@@ -17,7 +17,7 @@ import (
 var aclURN = presource.URN("urn:pulumi:s::p::homelab:index:PosixAcl::pool")
 
 const (
-	poolRead    = `sudo -n sh -c 'test -e '\''/mnt/pool'\'' || exit 9; getfacl -pc '\''/mnt/pool'\'''`
+	poolRead    = `sudo -n sh -c 'test -e '\''/mnt/pool'\'' || exit 9; getfacl -p '\''/mnt/pool'\'''`
 	poolSet     = `sudo -n sh -c 'setfacl -m '\''user:svc:rwx,default:user:svc:rwx'\'' '\''/mnt/pool'\'''`
 	poolSwap    = `sudo -n sh -c 'setfacl -x '\''user:svc'\'' '\''/mnt/pool'\'' && setfacl -m '\''group:ro:r-x'\'' '\''/mnt/pool'\'''`
 	poolRemove  = `sudo -n sh -c 'setfacl -x '\''group:ro,default:user:svc'\'' '\''/mnt/pool'\'''`
@@ -214,8 +214,33 @@ func TestPosixAclNormaliseDoesNotHoldUpOthers(t *testing.T) {
 	}
 }
 
-// Importing a path whose ACL already grants the declaration diffs as no change, by id alone and
-// with the declaration, and the adopted resource takes no ownership of entries it did not declare.
+// actualValue is a list of entries as getfacl reported them: type, name, perms, effective.
+func actualValue(entries ...[4]string) property.Value {
+	out := []property.Value{}
+	for _, e := range entries {
+		out = append(out, property.New(property.NewMap(map[string]property.Value{
+			"type": property.New(e[0]), "name": property.New(e[1]), "perms": property.New(e[2]), "effective": property.New(e[3]),
+		})))
+	}
+	return property.New(out)
+}
+
+// legacyPoolImport is the state an import of /mnt/pool by id alone wrote before #161, as captured
+// from that provider: it owns no entries, and its actual lists hold every entry the path had. States
+// imported that way are in stacks, and keep refreshing and diffing as they did.
+func legacyPoolImport() property.Map {
+	return property.NewMap(map[string]property.Value{
+		"path": property.New("/mnt/pool"), "entries": property.New([]property.Value{}), "defaultEntries": property.New([]property.Value{}),
+		"actual": actualValue([4]string{"user", "svc", "rwx", "rwx"}, [4]string{"group", "other", "r-x", "r-x"},
+			[4]string{"user", "", "rwx", "rwx"}, [4]string{"group", "", "r-x", "r-x"}, [4]string{"other", "", "r-x", "r-x"}),
+		"defaultActual": actualValue([4]string{"user", "", "rwx", "rwx"}, [4]string{"user", "svc", "rwx", "rwx"}),
+		"owner":         property.New(""), "group": property.New(""),
+	})
+}
+
+// A path whose ACL already grants the declaration diffs as no change from a state imported by id
+// alone before #161, and with the declaration, and the adopted resource takes no ownership of
+// entries it did not declare.
 func TestPosixAclImport(t *testing.T) {
 	onMachine := bareGetfacl + "user:svc:rwx\ngroup:other:r-x\nmask::rwx\ndefault:user::rwx\ndefault:user:svc:rwx\n"
 	fake := remotetest.New().On(poolRead, remotetest.Reply{Stdout: onMachine})
@@ -225,13 +250,7 @@ func TestPosixAclImport(t *testing.T) {
 		"defaultEntries": entriesValue([3]string{"user", "svc", "rwx"}),
 	})
 
-	byID, err := s.Read(p.ReadRequest{ID: "/mnt/pool", Urn: aclURN})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if n := byID.Inputs.Get("entries").AsArray().Len(); n != 2 {
-		t.Fatalf("import inputs list %d entries, want both named entries on the path", n)
-	}
+	byID := struct{ Properties property.Map }{legacyPoolImport()}
 	for _, read := range []struct {
 		name  string
 		state property.Map
@@ -248,13 +267,16 @@ func TestPosixAclImport(t *testing.T) {
 	if diff, err := s.Diff(p.DiffRequest{ID: "/mnt/pool", Urn: aclURN, State: withDecl.Properties, Inputs: declared}); err != nil || diff.HasChanges {
 		t.Fatalf("with the declaration: %+v %v", diff, err)
 	}
-	// a refresh of the adopted state keeps seeing no change
+	// a refresh of the adopted state reads it back unchanged, and keeps seeing no change
 	refreshed, err := s.Read(p.ReadRequest{ID: "/mnt/pool", Urn: aclURN, Properties: byID.Properties, Inputs: declared})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if diff, err := s.Diff(p.DiffRequest{ID: "/mnt/pool", Urn: aclURN, State: refreshed.Properties, Inputs: declared}); err != nil || diff.HasChanges {
 		t.Fatalf("after refresh: %+v %v", diff, err)
+	}
+	if !refreshed.Properties.Equals(byID.Properties) {
+		t.Fatalf("a refresh changed the imported state:\n%v\nwas\n%v", refreshed.Properties, byID.Properties)
 	}
 	// a declaration the path does not grant is a change
 	more := property.NewMap(map[string]property.Value{"path": property.New("/mnt/pool"), "entries": entriesValue([3]string{"user", "new", "rwx"})})

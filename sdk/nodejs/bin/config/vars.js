@@ -46,6 +46,12 @@ Object.defineProperty(exports, "identity", {
     },
     enumerable: true,
 });
+Object.defineProperty(exports, "identityFile", {
+    get() {
+        return __config.get("identityFile");
+    },
+    enumerable: true,
+});
 Object.defineProperty(exports, "jumps", {
     get() {
         return __config.getObject("jumps");
@@ -85,6 +91,12 @@ Object.defineProperty(exports, "strictHostKeyChecking", {
 Object.defineProperty(exports, "sudoPassword", {
     get() {
         return __config.get("sudoPassword");
+    },
+    enumerable: true,
+});
+Object.defineProperty(exports, "timeout", {
+    get() {
+        return __config.getObject("timeout");
     },
     enumerable: true,
 });

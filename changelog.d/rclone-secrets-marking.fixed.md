@@ -1,0 +1,1 @@
+- RcloneRemote marks its `secrets` output as secret on create and update as well as on read, including when the map is empty, so a refresh straight after a create no longer shows a spurious `secrets` diff.

@@ -46,6 +46,10 @@ export class Provider extends pulumi.ProviderResource {
      */
     public readonly identity!: pulumi.Output<string | undefined>;
     /**
+     * Optional path to a public key (a .pub file). Only the agent key that matches it is offered, to every hop, so a machine with a low MaxAuthTries never sees the rest of the agent's keys. The private half never leaves the agent and is never read.
+     */
+    public readonly identityFile!: pulumi.Output<string | undefined>;
+    /**
      * The sudo password, required when escalation is "sudo-password" and refused otherwise.
      */
     public readonly sudoPassword!: pulumi.Output<string | undefined>;
@@ -72,6 +76,7 @@ export class Provider extends pulumi.ProviderResource {
             resourceInputs["hostKeys"] = pulumi.output(args ? args.hostKeys : undefined).apply(JSON.stringify);
             resourceInputs["hostKeysFile"] = args ? args.hostKeysFile : undefined;
             resourceInputs["identity"] = args?.identity ? pulumi.secret(args.identity) : undefined;
+            resourceInputs["identityFile"] = args ? args.identityFile : undefined;
             resourceInputs["jumps"] = pulumi.output(args ? args.jumps : undefined).apply(JSON.stringify);
             resourceInputs["port"] = pulumi.output(args ? args.port : undefined).apply(JSON.stringify);
             resourceInputs["readDefaultKeys"] = pulumi.output(args ? args.readDefaultKeys : undefined).apply(JSON.stringify);
@@ -79,6 +84,7 @@ export class Provider extends pulumi.ProviderResource {
             resourceInputs["readSshConfig"] = pulumi.output(args ? args.readSshConfig : undefined).apply(JSON.stringify);
             resourceInputs["strictHostKeyChecking"] = pulumi.output(args ? args.strictHostKeyChecking : undefined).apply(JSON.stringify);
             resourceInputs["sudoPassword"] = args?.sudoPassword ? pulumi.secret(args.sudoPassword) : undefined;
+            resourceInputs["timeout"] = pulumi.output(args ? args.timeout : undefined).apply(JSON.stringify);
             resourceInputs["user"] = args ? args.user : undefined;
         }
         opts = pulumi.mergeOptions(utilities.resourceOptsDefaults(), opts);
@@ -121,6 +127,10 @@ export interface ProviderArgs {
      */
     identity?: pulumi.Input<string>;
     /**
+     * Optional path to a public key (a .pub file). Only the agent key that matches it is offered, to every hop, so a machine with a low MaxAuthTries never sees the rest of the agent's keys. The private half never leaves the agent and is never read.
+     */
+    identityFile?: pulumi.Input<string>;
+    /**
      * Hops to go through, in order, each with its own address, port, user and pinned host keys.
      */
     jumps?: pulumi.Input<pulumi.Input<inputs.provider.JumpArgs>[]>;
@@ -148,6 +158,10 @@ export interface ProviderArgs {
      * The sudo password, required when escalation is "sudo-password" and refused otherwise.
      */
     sudoPassword?: pulumi.Input<string>;
+    /**
+     * Optional seconds each hop's connect and ssh handshake may take before the host is called dead. Defaults to 30 when unset; 0 and negative values are refused.
+     */
+    timeout?: pulumi.Input<number>;
     /**
      * User to connect as. Required.
      */

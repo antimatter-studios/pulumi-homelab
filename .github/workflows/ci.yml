@@ -34,6 +34,9 @@ jobs:
       - name: Unit tests
         run: pnpm run test:unit
 
+      - name: Check Node component golden fixture
+        run: node scripts/gen-components-golden.mjs --check
+
   # test, go and the CI gate run on the homelab's own ARC runners (ryzen-linux-x64). On a public
   # repository that is safe only while fork pull requests need approval before they run: the
   # organisation and repository setting must stay "all_external_contributors".
@@ -72,6 +75,23 @@ jobs:
           JSCOMPAT_REQUIRE_NODE: '1'
         run: go test -v -count=1 -run TestAgainstNode ./jscompat/
 
+      - name: Install rclone for credential transport test
+        run: |
+          archive=rclone-v1.76.0-linux-amd64.zip
+          staging=$(mktemp -d)
+          trap 'rm -rf -- "$staging"' EXIT
+          cd "$staging"
+          curl -fsSL --retry 3 "https://downloads.rclone.org/v1.76.0/$archive" -o "$archive"
+          echo "b00f00b3266c3764413afe599d3ec316f6f43b3e0ea8a0bc1d186d2133e46df7  $archive" | sha256sum -c -
+          unzip -q "$archive"
+          install -D -m 755 rclone-v1.76.0-linux-amd64/rclone "$RUNNER_TEMP/rclone-bin/rclone"
+          echo "$RUNNER_TEMP/rclone-bin" >> "$GITHUB_PATH"
+
+      - name: Rclone credential transport
+        run: go test -race -v -count=1 -run '^TestRcloneCreateCommandWithRclone$' .
+        env:
+          RCLONE_REQUIRE_TOOLS: '1'
+
       - uses: pulumi/actions@v6
         with:
           pulumi-version: 3.150.0
@@ -87,6 +107,10 @@ jobs:
         working-directory: sdk/go
         run: go build ./...
 
+      - name: Test Go SDK component parity
+        working-directory: sdk/go
+        run: go test ./...
+
       - name: Release dry run
         # What the next merge to main would release, computed from the real history, and its notes.
         # A changelog.d fragment with a name the notes cannot place fails here, not at release time.
@@ -96,10 +120,30 @@ jobs:
           echo "next release: $(./scripts/release.sh next || true)"
           ./scripts/release.sh notes
 
+  changes:
+    # Whether the integration suites have anything to check: on main always, on a pull request only
+    # when it changes the provider module (its go.mod included). Two pull requests that changed
+    # provider behaviour broke main's integration run after merging, so they now wait for it.
+    runs-on: ryzen-linux-x64
+    outputs:
+      provider: ${{ steps.diff.outputs.provider }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # a pull request checks out its merge commit, whose first parent is the base
+          fetch-depth: 2
+
+      - id: diff
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != pull_request ] || ! git diff --quiet HEAD^1 HEAD -- provider/; then
+            echo provider=true
+          else
+            echo provider=false
+          fi >> "$GITHUB_OUTPUT"
+
   integration:
-    # Pull requests do not wait for this: the integration suites run locally before every push, and
-    # GitHub-hosted runners are shared with other repositories and often queued. It runs on main.
-    if: github.event_name == 'push'
+    needs: changes
+    if: needs.changes.outputs.provider == 'true'
     # The Debian 13 container suites. They need real Docker (an sshd container with a published port,
     # its own networks, privileged systemd containers), which the Ryzen runners do not offer: Docker
     # there is rootless podman in an unprivileged sidecar. So this job alone stays on GitHub-hosted
@@ -124,12 +168,14 @@ jobs:
     # One always-run job for branch protection to require, so the jobs above can be renamed, split
     # into a matrix or made conditional without ever stranding a merge on a check that never reports.
     name: CI
-    needs: [test, go, integration]
+    needs: [test, go, changes, integration]
     if: always()
     runs-on: ryzen-linux-x64
     steps:
       - name: Result
         run: |
+          # changes must succeed: if it fails, integration is skipped and would otherwise pass here
+          [ '${{ needs.changes.result }}' = success ] || { echo "changes: ${{ needs.changes.result }}" >&2; exit 1; }
           for result in '${{ needs.test.result }}' '${{ needs.go.result }}' '${{ needs.integration.result }}'; do
             case "$result" in
               success|skipped) ;;
