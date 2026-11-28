@@ -120,10 +120,30 @@ jobs:
           echo "next release: $(./scripts/release.sh next || true)"
           ./scripts/release.sh notes
 
+  changes:
+    # Whether the integration suites have anything to check: on main always, on a pull request only
+    # when it changes the provider module (its go.mod included). Two pull requests that changed
+    # provider behaviour broke main's integration run after merging, so they now wait for it.
+    runs-on: ryzen-linux-x64
+    outputs:
+      provider: ${{ steps.diff.outputs.provider }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # a pull request checks out its merge commit, whose first parent is the base
+          fetch-depth: 2
+
+      - id: diff
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != pull_request ] || ! git diff --quiet HEAD^1 HEAD -- provider/; then
+            echo provider=true
+          else
+            echo provider=false
+          fi >> "$GITHUB_OUTPUT"
+
   integration:
-    # Pull requests do not wait for this: the integration suites run locally before every push, and
-    # GitHub-hosted runners are shared with other repositories and often queued. It runs on main.
-    if: github.event_name == 'push'
+    needs: changes
+    if: needs.changes.outputs.provider == 'true'
     # The Debian 13 container suites. They need real Docker (an sshd container with a published port,
     # its own networks, privileged systemd containers), which the Ryzen runners do not offer: Docker
     # there is rootless podman in an unprivileged sidecar. So this job alone stays on GitHub-hosted
@@ -148,12 +168,14 @@ jobs:
     # One always-run job for branch protection to require, so the jobs above can be renamed, split
     # into a matrix or made conditional without ever stranding a merge on a check that never reports.
     name: CI
-    needs: [test, go, integration]
+    needs: [test, go, changes, integration]
     if: always()
     runs-on: ryzen-linux-x64
     steps:
       - name: Result
         run: |
+          # changes must succeed: if it fails, integration is skipped and would otherwise pass here
+          [ '${{ needs.changes.result }}' = success ] || { echo "changes: ${{ needs.changes.result }}" >&2; exit 1; }
           for result in '${{ needs.test.result }}' '${{ needs.go.result }}' '${{ needs.integration.result }}'; do
             case "$result" in
               success|skipped) ;;
