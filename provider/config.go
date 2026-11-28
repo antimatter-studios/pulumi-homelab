@@ -37,7 +37,9 @@ type Config struct {
 	AgentSocket    *string `pulumi:"agentSocket,optional"`
 	AgentSocketEnv *string `pulumi:"agentSocketEnv,optional"`
 
-	Identity *string `pulumi:"identity,optional" provider:"secret"`
+	Identity     *string `pulumi:"identity,optional" provider:"secret"`
+	IdentityFile *string `pulumi:"identityFile,optional"`
+	Timeout      *int    `pulumi:"timeout,optional"`
 
 	HostKeys     []string `pulumi:"hostKeys,optional"`
 	HostKeysFile *string  `pulumi:"hostKeysFile,optional"`
@@ -64,6 +66,8 @@ func (c *Config) Annotate(a infer.Annotator) {
 	a.Describe(&c.AgentSocket, "Path of the ssh agent socket. Exactly one of agentSocket and agentSocketEnv is required.")
 	a.Describe(&c.AgentSocketEnv, "Name of the environment variable holding the agent socket path, e.g. CHORE_AGENT_SOCK.")
 	a.Describe(&c.Identity, "Optional explicit private key to authenticate with.")
+	a.Describe(&c.IdentityFile, "Optional path to a public key (a .pub file). Only the agent key that matches it is offered, to every hop, so a machine with a low MaxAuthTries never sees the rest of the agent's keys. The private half never leaves the agent and is never read.")
+	a.Describe(&c.Timeout, "Optional seconds each hop's connect and ssh handshake may take before the host is called dead. Defaults to 30.")
 	a.Describe(&c.HostKeys, "Pinned host keys of the machine. Exactly one of hostKeys and hostKeysFile is required.")
 	a.Describe(&c.HostKeysFile, "Project file holding the machine's host keys, in known_hosts format.")
 	a.Describe(&c.ReadSSHConfig, "Whether ~/.ssh/config may be read. Required.")
@@ -131,6 +135,15 @@ func (c *Config) validate() error {
 	case c.HostKeysFile != nil && *c.HostKeysFile == "":
 		errs = append(errs, missing("hostKeysFile"))
 	}
+	if c.IdentityFile != nil && *c.IdentityFile == "" {
+		errs = append(errs, missing("identityFile"))
+	}
+	if c.IdentityFile != nil && c.AgentSocket == nil && c.AgentSocketEnv == nil {
+		errs = append(errs, fmt.Errorf("%s selects a key in the ssh agent, so it needs %s or %s", key("identityFile"), key("agentSocket"), key("agentSocketEnv")))
+	}
+	if c.Timeout != nil && *c.Timeout < 1 {
+		errs = append(errs, fmt.Errorf("%s must be at least 1 second, got %d", key("timeout"), *c.Timeout))
+	}
 	if c.ReadSSHConfig == nil {
 		errs = append(errs, missing("readSshConfig"))
 	}
@@ -184,6 +197,8 @@ func (c *Config) RunnerConfig() remote.Config {
 		AgentSocket:           deref(c.AgentSocket),
 		AgentSocketEnv:        deref(c.AgentSocketEnv),
 		Identity:              deref(c.Identity),
+		IdentityFile:          deref(c.IdentityFile),
+		Timeout:               deref(c.Timeout),
 		HostKeys:              c.HostKeys,
 		HostKeysFile:          deref(c.HostKeysFile),
 		ReadSSHConfig:         deref(c.ReadSSHConfig),

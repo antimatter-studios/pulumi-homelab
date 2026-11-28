@@ -27,6 +27,8 @@ type Provider struct {
 	HostKeysFile pulumi.StringPtrOutput `pulumi:"hostKeysFile"`
 	// Optional explicit private key to authenticate with.
 	Identity pulumi.StringPtrOutput `pulumi:"identity"`
+	// Optional path to a public key (a .pub file). Only the agent key that matches it is offered, to every hop, so a machine with a low MaxAuthTries never sees the rest of the agent's keys. The private half never leaves the agent and is never read.
+	IdentityFile pulumi.StringPtrOutput `pulumi:"identityFile"`
 	// The sudo password, required when escalation is "sudo-password" and refused otherwise.
 	SudoPassword pulumi.StringPtrOutput `pulumi:"sudoPassword"`
 	// User to connect as. Required.
@@ -75,6 +77,8 @@ type providerArgs struct {
 	HostKeysFile *string `pulumi:"hostKeysFile"`
 	// Optional explicit private key to authenticate with.
 	Identity *string `pulumi:"identity"`
+	// Optional path to a public key (a .pub file). Only the agent key that matches it is offered, to every hop, so a machine with a low MaxAuthTries never sees the rest of the agent's keys. The private half never leaves the agent and is never read.
+	IdentityFile *string `pulumi:"identityFile"`
 	// Hops to go through, in order, each with its own address, port, user and pinned host keys.
 	Jumps []provider.Jump `pulumi:"jumps"`
 	// ssh port of the managed machine. Required.
@@ -89,6 +93,8 @@ type providerArgs struct {
 	StrictHostKeyChecking *bool `pulumi:"strictHostKeyChecking"`
 	// The sudo password, required when escalation is "sudo-password" and refused otherwise.
 	SudoPassword *string `pulumi:"sudoPassword"`
+	// Optional seconds each hop's connect and ssh handshake may take before the host is called dead. Defaults to 30.
+	Timeout *int `pulumi:"timeout"`
 	// User to connect as. Required.
 	User *string `pulumi:"user"`
 }
@@ -109,6 +115,8 @@ type ProviderArgs struct {
 	HostKeysFile pulumi.StringPtrInput
 	// Optional explicit private key to authenticate with.
 	Identity pulumi.StringPtrInput
+	// Optional path to a public key (a .pub file). Only the agent key that matches it is offered, to every hop, so a machine with a low MaxAuthTries never sees the rest of the agent's keys. The private half never leaves the agent and is never read.
+	IdentityFile pulumi.StringPtrInput
 	// Hops to go through, in order, each with its own address, port, user and pinned host keys.
 	Jumps provider.JumpArrayInput
 	// ssh port of the managed machine. Required.
@@ -123,6 +131,8 @@ type ProviderArgs struct {
 	StrictHostKeyChecking pulumi.BoolPtrInput
 	// The sudo password, required when escalation is "sudo-password" and refused otherwise.
 	SudoPassword pulumi.StringPtrInput
+	// Optional seconds each hop's connect and ssh handshake may take before the host is called dead. Defaults to 30.
+	Timeout pulumi.IntPtrInput
 	// User to connect as. Required.
 	User pulumi.StringPtrInput
 }
@@ -192,6 +202,11 @@ func (o ProviderOutput) HostKeysFile() pulumi.StringPtrOutput {
 // Optional explicit private key to authenticate with.
 func (o ProviderOutput) Identity() pulumi.StringPtrOutput {
 	return o.ApplyT(func(v *Provider) pulumi.StringPtrOutput { return v.Identity }).(pulumi.StringPtrOutput)
+}
+
+// Optional path to a public key (a .pub file). Only the agent key that matches it is offered, to every hop, so a machine with a low MaxAuthTries never sees the rest of the agent's keys. The private half never leaves the agent and is never read.
+func (o ProviderOutput) IdentityFile() pulumi.StringPtrOutput {
+	return o.ApplyT(func(v *Provider) pulumi.StringPtrOutput { return v.IdentityFile }).(pulumi.StringPtrOutput)
 }
 
 // The sudo password, required when escalation is "sudo-password" and refused otherwise.

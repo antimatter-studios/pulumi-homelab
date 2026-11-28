@@ -31,6 +31,10 @@ export declare class Provider extends pulumi.ProviderResource {
      */
     readonly identity: pulumi.Output<string | undefined>;
     /**
+     * Optional path to a public key (a .pub file). Only the agent key that matches it is offered, to every hop, so a machine with a low MaxAuthTries never sees the rest of the agent's keys. The private half never leaves the agent and is never read.
+     */
+    readonly identityFile: pulumi.Output<string | undefined>;
+    /**
      * The sudo password, required when escalation is "sudo-password" and refused otherwise.
      */
     readonly sudoPassword: pulumi.Output<string | undefined>;
@@ -80,6 +84,10 @@ export interface ProviderArgs {
      */
     identity?: pulumi.Input<string>;
     /**
+     * Optional path to a public key (a .pub file). Only the agent key that matches it is offered, to every hop, so a machine with a low MaxAuthTries never sees the rest of the agent's keys. The private half never leaves the agent and is never read.
+     */
+    identityFile?: pulumi.Input<string>;
+    /**
      * Hops to go through, in order, each with its own address, port, user and pinned host keys.
      */
     jumps?: pulumi.Input<pulumi.Input<inputs.provider.JumpArgs>[]>;
@@ -107,6 +115,10 @@ export interface ProviderArgs {
      * The sudo password, required when escalation is "sudo-password" and refused otherwise.
      */
     sudoPassword?: pulumi.Input<string>;
+    /**
+     * Optional seconds each hop's connect and ssh handshake may take before the host is called dead. Defaults to 30.
+     */
+    timeout?: pulumi.Input<number>;
     /**
      * User to connect as. Required.
      */

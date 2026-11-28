@@ -7,14 +7,17 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/antimatter-studios/pulumi-homelab/provider/remote"
 	"github.com/antimatter-studios/pulumi-homelab/provider/transport"
+	"golang.org/x/crypto/ssh"
 )
 
 // sshRunner is the real factory: it turns the project's configuration into a transport.Config and
 // nothing else. Every value comes from the configuration; the only lookups outside it are the ones
-// the configuration names explicitly — the env var in agentSocketEnv and the file in hostKeysFile.
+// the configuration names explicitly — the env var in agentSocketEnv and the files in hostKeysFile
+// and identityFile.
 // There is no fallback from one source to another: a named source that is empty or unreadable is
 // an error naming the config key.
 func sshRunner(_ context.Context, cfg remote.Config) (remote.Runner, error) {
@@ -94,6 +97,23 @@ func transportConfig(
 	}
 	if cfg.Identity != "" {
 		tc.Identity = []byte(cfg.Identity)
+	}
+	if cfg.Timeout > 0 {
+		tc.ConnectTimeout = time.Duration(cfg.Timeout) * time.Second
+	}
+	if cfg.IdentityFile != "" {
+		data, err := readFile(cfg.IdentityFile)
+		if err != nil {
+			return transport.Config{}, fmt.Errorf("homelab:identityFile: %w", err)
+		}
+		key, _, _, _, err := ssh.ParseAuthorizedKey(data)
+		if err != nil {
+			if _, perr := ssh.ParseRawPrivateKey(data); perr == nil || strings.Contains(string(data), "PRIVATE KEY") {
+				return transport.Config{}, errors.New("homelab:identityFile is a private key: name its .pub instead (the agent holds the private half), or give the key itself as the secret homelab:identity")
+			}
+			return transport.Config{}, fmt.Errorf("homelab:identityFile %s is not a public key: %w", cfg.IdentityFile, err)
+		}
+		tc.AgentKey = key
 	}
 	return tc, nil
 }

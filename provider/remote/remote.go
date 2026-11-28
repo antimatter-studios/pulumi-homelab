@@ -34,6 +34,10 @@ type Config struct {
 
 	// Identity is an optional explicit private key (a secret), empty when none was configured.
 	Identity string
+	// IdentityFile is an optional path to a public key: only the agent key matching it is offered.
+	IdentityFile string
+	// Timeout is the seconds each hop's connect and handshake may take; 0 means the default.
+	Timeout int
 
 	// Exactly one of these is set.
 	HostKeys     []string

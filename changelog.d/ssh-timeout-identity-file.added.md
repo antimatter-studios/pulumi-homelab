@@ -1,0 +1,3 @@
+- Provider configuration gains `timeout`: the seconds each hop's connect and ssh handshake may take (default 30).
+- Provider configuration gains `identityFile`: the path of a public key. Only the agent key matching it is offered, to the jump hosts and the target alike, so a host with a low `MaxAuthTries` never sees the agent's other keys. The private key is never read: a private key at that path is refused.
+- Both restore what the TypeScript library's `timeout` and `identityFile` host settings did.

@@ -34,6 +34,7 @@ class Provider extends pulumi.ProviderResource {
             resourceInputs["hostKeys"] = pulumi.output(args ? args.hostKeys : undefined).apply(JSON.stringify);
             resourceInputs["hostKeysFile"] = args ? args.hostKeysFile : undefined;
             resourceInputs["identity"] = (args === null || args === void 0 ? void 0 : args.identity) ? pulumi.secret(args.identity) : undefined;
+            resourceInputs["identityFile"] = args ? args.identityFile : undefined;
             resourceInputs["jumps"] = pulumi.output(args ? args.jumps : undefined).apply(JSON.stringify);
             resourceInputs["port"] = pulumi.output(args ? args.port : undefined).apply(JSON.stringify);
             resourceInputs["readDefaultKeys"] = pulumi.output(args ? args.readDefaultKeys : undefined).apply(JSON.stringify);
@@ -41,6 +42,7 @@ class Provider extends pulumi.ProviderResource {
             resourceInputs["readSshConfig"] = pulumi.output(args ? args.readSshConfig : undefined).apply(JSON.stringify);
             resourceInputs["strictHostKeyChecking"] = pulumi.output(args ? args.strictHostKeyChecking : undefined).apply(JSON.stringify);
             resourceInputs["sudoPassword"] = (args === null || args === void 0 ? void 0 : args.sudoPassword) ? pulumi.secret(args.sudoPassword) : undefined;
+            resourceInputs["timeout"] = pulumi.output(args ? args.timeout : undefined).apply(JSON.stringify);
             resourceInputs["user"] = args ? args.user : undefined;
         }
         opts = pulumi.mergeOptions(utilities.resourceOptsDefaults(), opts);

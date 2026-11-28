@@ -28,6 +28,10 @@ export declare const hostKeysFile: string | undefined;
  */
 export declare const identity: string | undefined;
 /**
+ * Optional path to a public key (a .pub file). Only the agent key that matches it is offered, to every hop, so a machine with a low MaxAuthTries never sees the rest of the agent's keys. The private half never leaves the agent and is never read.
+ */
+export declare const identityFile: string | undefined;
+/**
  * Hops to go through, in order, each with its own address, port, user and pinned host keys.
  */
 export declare const jumps: outputs.provider.Jump[] | undefined;
@@ -55,6 +59,10 @@ export declare const strictHostKeyChecking: boolean | undefined;
  * The sudo password, required when escalation is "sudo-password" and refused otherwise.
  */
 export declare const sudoPassword: string | undefined;
+/**
+ * Optional seconds each hop's connect and ssh handshake may take before the host is called dead. Defaults to 30.
+ */
+export declare const timeout: number | undefined;
 /**
  * User to connect as. Required.
  */
