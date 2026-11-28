@@ -118,8 +118,8 @@ func readThreeWays(t *testing.T, s lifecycleServer, root func(string) string, c 
 }
 
 // differing lists the keys whose values are not the same in both maps, ignoring the given ones.
-// Secretness is not compared: the engine marks schema secrets itself, and Create and Read differ
-// only in whether an empty credential map carries the mark.
+// Secretness is not compared here: the engine marks schema secrets itself. That Create and Read
+// mark them alike is asserted by TestRcloneRemoteCreateAndReadMarkSecretsAlike (#166).
 func differing(a, b property.Map, ignore []string) []string {
 	var out []string
 	for _, k := range append(slices.Collect(a.Keys()), slices.Collect(b.Keys())...) {
