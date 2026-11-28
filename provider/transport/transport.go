@@ -63,6 +63,9 @@ type Config struct {
 	// StrictHostKeyChecking refuses a host that has no pinned key. A host
 	// with pinned keys must match one of them whatever this is set to.
 	StrictHostKeyChecking bool
+	// AgentKey, when set, is the only agent key offered: the agent's other keys are never tried,
+	// so a host with a low MaxAuthTries is not exhausted by them. It needs AgentSocket.
+	AgentKey ssh.PublicKey
 	// ConnectTimeout bounds each hop's connect and handshake. Zero means
 	// DefaultConnectTimeout.
 	ConnectTimeout time.Duration
@@ -101,6 +104,9 @@ func New(cfg Config) (*Transport, error) {
 	}
 	if cfg.AgentSocket == "" && len(cfg.Identity) == 0 {
 		return nil, errors.New("transport: no credentials configured: set an agent socket or an explicit identity")
+	}
+	if cfg.AgentKey != nil && cfg.AgentSocket == "" {
+		return nil, errors.New("transport: an agent key is selected but no agent socket is configured")
 	}
 	t := &Transport{cfg: cfg}
 	for i, line := range cfg.HostKeys {
@@ -146,6 +152,20 @@ func (t *Transport) signers() ([]ssh.Signer, error) {
 		if len(ss) == 0 {
 			nc.Close()
 			return nil, fmt.Errorf("transport: ssh agent at %s holds no keys: unlock trove or fix the agent", t.cfg.AgentSocket)
+		}
+		if t.cfg.AgentKey != nil {
+			want := t.cfg.AgentKey.Marshal()
+			var only []ssh.Signer
+			for _, s := range ss {
+				if bytes.Equal(s.PublicKey().Marshal(), want) {
+					only = append(only, s)
+				}
+			}
+			if len(only) == 0 {
+				nc.Close()
+				return nil, fmt.Errorf("transport: ssh agent at %s does not hold the identityFile key %s: unlock trove or fix the agent", t.cfg.AgentSocket, ssh.FingerprintSHA256(t.cfg.AgentKey))
+			}
+			ss = only
 		}
 		t.agentNC = nc
 		out = append(out, ss...)

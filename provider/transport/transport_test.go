@@ -347,9 +347,6 @@ func TestHandshakeTimeout(t *testing.T) {
 			name = "through a jump"
 		}
 		t.Run(name, func(t *testing.T) {
-			if useJump {
-				t.Skip("blocked by #136: the SSH channel does not enforce the handshake deadline")
-			}
 			listener, err := net.Listen("tcp", "127.0.0.1:0")
 			if err != nil {
 				t.Fatal(err)
@@ -488,5 +485,62 @@ func TestAgentAndExplicitIdentityAreConfiguredSources(t *testing.T) {
 	}
 	if _, _, code := run(t, newT(t, cfg), "true", nil); code != 0 {
 		t.Fatalf("exec through jump: exit %d", code)
+	}
+}
+
+// An identityFile names one key in the agent: only that key is offered, to the jump and to the
+// target, however many others the agent holds and in whatever order it lists them.
+func TestAgentKeyOffersOnlyThatKey(t *testing.T) {
+	fakeHome(t)
+	user, userPEM := newKey(t)
+	var others [][]byte
+	var otherKeys []ssh.PublicKey
+	for range 8 {
+		k, pem := newKey(t)
+		others = append(others, pem)
+		otherKeys = append(otherKeys, k.PublicKey())
+	}
+	jump := startSSHD(t, user.PublicKey())
+	target := startSSHD(t, user.PublicKey())
+	// The wanted key last, so an unfiltered agent would offer all eight others first.
+	socket := startAgent(t, append(others, userPEM)...)
+	tr := newT(t, Config{
+		Hops:        []Hop{jump.hop("admin"), target.hop("chris")},
+		AgentSocket: socket, AgentKey: user.PublicKey(),
+		HostKeys: []string{jump.pin(), target.pin()}, StrictHostKeyChecking: true,
+	})
+	if out, _, _ := run(t, tr, "echo ok", nil); out != "ok\n" {
+		t.Fatalf("got %q", out)
+	}
+	for _, d := range []*testSSHD{jump, target} {
+		if keys := d.offeredKeys(); len(keys) != 1 || keys[0] != ssh.FingerprintSHA256(user.PublicKey()) {
+			t.Fatalf("keys offered to port %d: %v, want only %s", d.port(), keys, ssh.FingerprintSHA256(user.PublicKey()))
+		}
+		for _, k := range otherKeys {
+			assertNotOffered(t, d, k)
+		}
+	}
+}
+
+// An agent that lacks the identityFile key fails before anything is offered, naming the key.
+func TestAgentKeyMissingFromAgent(t *testing.T) {
+	fakeHome(t)
+	user, _ := newKey(t)
+	_, otherPEM := newKey(t)
+	d := startSSHD(t, user.PublicKey())
+	tr := newT(t, Config{Hops: []Hop{d.hop("chris")}, AgentSocket: startAgent(t, otherPEM), AgentKey: user.PublicKey(), HostKeys: []string{d.pin()}, StrictHostKeyChecking: true})
+	_, _, _, err := tr.Run(context.Background(), "true", nil)
+	if err == nil || !strings.Contains(err.Error(), "does not hold the identityFile key "+ssh.FingerprintSHA256(user.PublicKey())) {
+		t.Fatalf("want a missing-key error, got %v", err)
+	}
+	if len(d.offeredKeys()) != 0 {
+		t.Fatalf("keys were offered: %v", d.offeredKeys())
+	}
+}
+
+func TestAgentKeyNeedsAnAgent(t *testing.T) {
+	user, identity := newKey(t)
+	if _, err := New(Config{Hops: []Hop{{Address: "h", User: "u"}}, Identity: identity, AgentKey: user.PublicKey()}); err == nil || !strings.Contains(err.Error(), "no agent socket") {
+		t.Fatalf("got %v", err)
 	}
 }

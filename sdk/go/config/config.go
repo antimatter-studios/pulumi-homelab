@@ -46,6 +46,11 @@ func GetIdentity(ctx *pulumi.Context) string {
 	return config.Get(ctx, "homelab:identity")
 }
 
+// Optional path to a public key (a .pub file). Only the agent key that matches it is offered, to every hop, so a machine with a low MaxAuthTries never sees the rest of the agent's keys. The private half never leaves the agent and is never read.
+func GetIdentityFile(ctx *pulumi.Context) string {
+	return config.Get(ctx, "homelab:identityFile")
+}
+
 // Hops to go through, in order, each with its own address, port, user and pinned host keys.
 func GetJumps(ctx *pulumi.Context) string {
 	return config.Get(ctx, "homelab:jumps")
@@ -79,6 +84,11 @@ func GetStrictHostKeyChecking(ctx *pulumi.Context) bool {
 // The sudo password, required when escalation is "sudo-password" and refused otherwise.
 func GetSudoPassword(ctx *pulumi.Context) string {
 	return config.Get(ctx, "homelab:sudoPassword")
+}
+
+// Optional seconds each hop's connect and ssh handshake may take before the host is called dead. Defaults to 30 when unset; 0 and negative values are refused.
+func GetTimeout(ctx *pulumi.Context) int {
+	return config.GetInt(ctx, "homelab:timeout")
 }
 
 // User to connect as. Required.

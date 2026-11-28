@@ -87,6 +87,17 @@ Object.defineProperty(exports, "identity", {
 });
 
 /**
+ * Optional path to a public key (a .pub file). Only the agent key that matches it is offered, to every hop, so a machine with a low MaxAuthTries never sees the rest of the agent's keys. The private half never leaves the agent and is never read.
+ */
+export declare const identityFile: string | undefined;
+Object.defineProperty(exports, "identityFile", {
+    get() {
+        return __config.get("identityFile");
+    },
+    enumerable: true,
+});
+
+/**
  * Hops to go through, in order, each with its own address, port, user and pinned host keys.
  */
 export declare const jumps: outputs.provider.Jump[] | undefined;
@@ -159,6 +170,17 @@ export declare const sudoPassword: string | undefined;
 Object.defineProperty(exports, "sudoPassword", {
     get() {
         return __config.get("sudoPassword");
+    },
+    enumerable: true,
+});
+
+/**
+ * Optional seconds each hop's connect and ssh handshake may take before the host is called dead. Defaults to 30 when unset; 0 and negative values are refused.
+ */
+export declare const timeout: number | undefined;
+Object.defineProperty(exports, "timeout", {
+    get() {
+        return __config.getObject<number>("timeout");
     },
     enumerable: true,
 });
