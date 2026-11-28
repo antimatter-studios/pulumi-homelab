@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/antimatter-studios/pulumi-homelab/provider/jscompat"
@@ -252,6 +253,78 @@ func tunnelUnit(t resolvedTunnel) string {
 	return strings.Join(lines, "\n")
 }
 
+// unitDeclaration is what a unit file written by tunnelUnit says was declared. A field the file
+// does not hold is left zero.
+type unitDeclaration struct {
+	To, Identity, RunAs string
+	Port                int
+	RestartSec          float64
+	Forwards            []TunnelForward
+}
+
+var forwardComment = regexp.MustCompile(`^# (\d+) -> (\d+)(?: \((.*)\))?$`)
+
+// declaredIn reads a unit file back into its declaration: the destination from Description=, the
+// labels from the "# remote -> local (what)" comments, the account from User=, the restart interval
+// from RestartSec=, and the port, identity and forwards from ExecStart's -p, -i and -R. It is the
+// inverse of tunnelUnit, so an import reads the state a create wrote.
+func declaredIn(file string) unitDeclaration {
+	var d unitDeclaration
+	type label struct {
+		remote, local int
+		what          string
+		used          bool
+	}
+	labels := []*label{}
+	var exec []string
+	for _, line := range strings.Split(file, "\n") {
+		if to, ok := strings.CutPrefix(line, "Description=Reverse tunnel to "); ok && d.To == "" {
+			d.To = to
+		} else if m := forwardComment.FindStringSubmatch(line); m != nil {
+			remote, _ := strconv.Atoi(m[1])
+			local, _ := strconv.Atoi(m[2])
+			labels = append(labels, &label{remote: remote, local: local, what: m[3]})
+		} else if user, ok := strings.CutPrefix(line, "User="); ok {
+			d.RunAs = user
+		} else if seconds, ok := strings.CutPrefix(line, "RestartSec="); ok {
+			if n, err := strconv.ParseFloat(seconds, 64); err == nil {
+				d.RestartSec = n
+			}
+		} else if command, ok := strings.CutPrefix(line, "ExecStart="); ok {
+			exec = strings.Fields(command)
+		}
+	}
+	for at := 0; at+1 < len(exec); at++ {
+		switch exec[at] {
+		case "-i":
+			d.Identity = exec[at+1]
+		case "-p":
+			if n, err := strconv.Atoi(exec[at+1]); err == nil {
+				d.Port = n
+			}
+		}
+	}
+	for _, f := range tunnel.ParseForwards(strings.Join(exec, "\n")) {
+		forward := TunnelForward{Remote: f.Remote, Local: f.Local}
+		if f.Bind != "" {
+			bind := f.Bind
+			forward.Bind = &bind
+		}
+		for _, l := range labels {
+			if !l.used && l.remote == f.Remote && l.local == f.Local {
+				l.used = true
+				if l.what != "" {
+					what := l.what
+					forward.What = &what
+				}
+				break
+			}
+		}
+		d.Forwards = append(d.Forwards, forward)
+	}
+	return d
+}
+
 // sameForwards compares two lists of forwards by what they do: order and comments do not count, a
 // bind address does.
 func sameForwards(a, b []TunnelForward) bool {
@@ -483,8 +556,8 @@ func (SshTunnel) Create(ctx context.Context, req infer.CreateRequest[SshTunnelAr
 }
 
 // Read reports the unit file, whether it is active and what the process carries; a unit file gone
-// is forgotten. On import the declaration is taken from the inputs when given, and otherwise the
-// destination from the unit's description.
+// is forgotten. On import the declaration is taken from the inputs when given, and otherwise read
+// back from the unit file (declaredIn), falling back to the running forwards and the defaults.
 func (SshTunnel) Read(ctx context.Context, req infer.ReadRequest[SshTunnelArgs, SshTunnelState]) (infer.ReadResponse[SshTunnelArgs, SshTunnelState], error) {
 	m, err := machineFrom(ctx)
 	if err != nil {
@@ -507,22 +580,31 @@ func (SshTunnel) Read(ctx context.Context, req infer.ReadRequest[SshTunnelArgs, 
 	state := req.State
 	inputs := req.Inputs
 	if state.Unit == "" {
-		// an import
-		state = SshTunnelState{To: inputs.To, Port: tunnelPort, Identity: inputs.Identity, RunAs: inputs.RunAs,
-			Forwards: inputs.Forwards, RestartSec: tunnelRestartSec}
+		// an import: what the inputs do not give is read back from the unit file, as written
+		declared := declaredIn(found.file)
+		state = SshTunnelState{To: inputs.To, Port: declared.Port, Identity: inputs.Identity, RunAs: inputs.RunAs,
+			Forwards: inputs.Forwards, RestartSec: declared.RestartSec}
 		if inputs.Port != nil {
 			state.Port = *inputs.Port
+		} else if state.Port == 0 {
+			state.Port = tunnelPort
 		}
 		if inputs.RestartSec != nil {
 			state.RestartSec = *inputs.RestartSec
+		} else if state.RestartSec == 0 {
+			state.RestartSec = tunnelRestartSec
 		}
 		if state.To == "" {
-			for _, line := range strings.Split(found.file, "\n") {
-				if to, ok := strings.CutPrefix(line, "Description=Reverse tunnel to "); ok {
-					state.To = to
-					break
-				}
-			}
+			state.To = declared.To
+		}
+		if state.Identity == "" {
+			state.Identity = declared.Identity
+		}
+		if state.RunAs == "" {
+			state.RunAs = declared.RunAs
+		}
+		if state.Forwards == nil {
+			state.Forwards = declared.Forwards
 		}
 		if state.Forwards == nil {
 			state.Forwards = found.running
