@@ -1,18 +1,42 @@
 # Changelog
 
-Every release is recorded here, newest first, and **this file is the single source of truth for
-release notes**. `.githooks/pre-push.d/git-changelog.sh notes v0.1.0` prints a version's section, so
-a release body cannot drift from the changelog — and a version tag whose section is missing is
-refused at push time rather than discovered afterwards. Headings are `## vX.Y.Z` because that is
-what the extractor reads.
+Every change is recorded here under **Unreleased**, and this file is the single source of truth for
+release notes. Releases are automatic: once CI passes on main, `.github/workflows/release-on-green.yml`
+works out the next version from the commit types since the last tag (`fix:` a patch, `feat:` a
+minor), tags that commit, and publishes a GitHub release whose notes are the entries added under
+Unreleased since the previous tag (`scripts/release.sh notes`). Nothing is committed by the release,
+so entries stay under Unreleased; the sections below headed `## vX.Y.Z` were written by hand before
+releases were automated.
 
 Versions follow [semantic versioning](https://semver.org/). Until 1.0.0 the minor number is where
 breaking changes live.
 
 ## Unreleased
 
+### Fixed
+
+- **`PosixAcl` `normalise` no longer shows as a change on every preview.** The diff compared the
+  stored rule and the declared one as JSON, and Pulumi stores an object's keys sorted, so the two
+  never matched and every `up` walked the whole tree again. The rules are now compared field by field.
+- **`ManagedFile` handles files over 128 KiB, and a command that cannot start now fails.** A file's
+  content went into one ssh argument, which Linux caps at 128 KiB. The resulting `E2BIG` was thrown
+  where nothing caught it, so `pulumi up` hung instead of failing. Large files now go up in pieces
+  and are moved into place once whole.
+
 ### Added
 
+- **`OfficialInstall`** — a self-updating tool installed by its vendor's own installer, as the
+  account that uses it, and then left alone: missing or unable to run means install, anything else
+  is success, and the version is never enforced.
+- **`Symlink` `acceptLauncherScript`** — accept a small `exec` launcher script the software wrote in
+  place of its link (T3 Code does, since 0.1.13), instead of refusing it as data.
+- **`User` `uid` and `group`** — pin the uid and primary group of an account whose files outlive the
+  machine (a disk carried over records numbers, not names). An existing account with a different
+  uid is refused rather than renumbered.
+- **`PosixAcl` `normalise`** — corrects directories that already exist under the path when the ACL
+  is applied: one exact mode owned by one group, skipping the paths named in `ignore`. A directory
+  created as `2755` has a mask that caps the `rwx` it inherited, and default entries cannot reach it.
+  The result is verified as it runs, and a refresh never walks the tree.
 - **`Swap` `otherSwap: 'allow'`** — `enabled: false` narrowed to this resource's own share: the
   declared path off and out of fstab, the unit masked, and zram and swap declared elsewhere left
   running. Without it a machine that boots from an SD card and swaps to zram and NVMe cannot be
@@ -94,6 +118,10 @@ breaking changes live.
 
 ### Changed
 
+- **T3 Code: the coding agents come from their vendors' installers** (Claude Code, Codex,
+  opencode) and update themselves; `gh` stays pinned. t3 is pinned to 0.1.13-nightly.20261125.5245.
+  `t3codeResource` gains `uid`, `primaryGroup`, `accountDependsOn` and `sudo: false`, and a second
+  account prefixes its resource names so two installs can share a stack.
 - **`Directory` takes `setgid` and `sticky` as fields** rather than leaving them to a leading digit
   on `mode`. `2775` is correct the day it is written and quietly wrong the first time
   somebody edits the mode without knowing why there were four digits, and the bit that goes is the
@@ -110,6 +138,11 @@ breaking changes live.
 
 ### Fixed
 
+- **Unattended `apt-get` waits for the dpkg lock and keeps existing configuration files.** Package
+  resources created in parallel failed at once with "Could not get lock"; and a package whose
+  configuration Pulumi had already written (containerd's `config.toml`) hung the deployment on a
+  dpkg prompt nobody could answer. Every install, purge and update now uses
+  `-o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold`.
 - **`SshTunnel` wrote a unit file with the shell command inside it.** The heredoc terminator and
   everything chained after it landed as file content — `PULUMI_EOF && chmod 0644 … && systemctl
   restart …` on one line — so systemd reported `Missing '=', ignoring line` four times per start
