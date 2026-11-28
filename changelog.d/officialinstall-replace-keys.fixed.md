@@ -1,0 +1,1 @@
+- OfficialInstall: a change to `account` or `bin` now names both as the replaced properties, as the TypeScript did, instead of only the one that changed. The install is still replaced create-first.
