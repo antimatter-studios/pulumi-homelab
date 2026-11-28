@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	p "github.com/pulumi/pulumi-go-provider"
@@ -113,7 +114,7 @@ func importCreateCases() []importCreateCase {
 			return remotetest.New().When(contains2("pdbedit -L"), reply("chris:1000:\n", 0), 0)
 		}, declare: func(*testing.T) map[string]property.Value {
 			return map[string]property.Value{"password": property.New("s3cret").WithSecret(true)}
-		}, unknowable: []string{"password", "created"}},
+		}, unknowable: []string{"password", "created"}}, // created: whether the create made the account
 		{typ: "SwapPartition", id: "swap-nvme0", machine: func(t *testing.T) *remotetest.Runner {
 			return ryzenMachine(t).runner()
 		}},
@@ -132,7 +133,7 @@ func importCreateCases() []importCreateCase {
 			return fake
 		}, declare: func(*testing.T) map[string]property.Value {
 			return map[string]property.Value{"content": property.New("one\n")}
-		}, unknowable: []string{"reloadSystemd", "writtenDigest"}},
+		}, unknowable: []string{"reloadSystemd", "writtenDigest"}}, // writtenDigest: what the create wrote, for its delete
 		{typ: "ProtectedFile", id: "/home/chris/.ssh/id_ed25519", machine: func(*testing.T) *remotetest.Runner {
 			const path = "/home/chris/.ssh/id_ed25519"
 			return remotetest.New().
@@ -144,7 +145,44 @@ func importCreateCases() []importCreateCase {
 				t.Fatal(err)
 			}
 			return map[string]property.Value{"source": fileSource(source)}
-		}, unknowable: []string{"source", "enforce", "digest", "writtenDigest"}},
+		}, unknowable: []string{"source", "enforce", "digest", "writtenDigest"}}, // digest is "seeded" under the default enforce
+		{typ: "User", id: "chris", machine: func(*testing.T) *remotetest.Runner {
+			return remotetest.New().On("getent passwd 'chris' && id -nG 'chris' && id -gn 'chris'",
+				remotetest.Reply{Stdout: "chris:x:1000:1000:Chris:/home/chris:/bin/bash\nchris media sudo\nchris\n"})
+		}},
+		{typ: "AptPackage", id: "curl", machine: func(*testing.T) *remotetest.Runner {
+			return remotetest.New().When(contains2("dpkg-query"), reply("installed 8.14.1-2", 0), 0)
+		}},
+		// the id names no packages, so an import declares none, and neither does the create
+		{typ: "AptPackages", id: "apt-packages", machine: func(*testing.T) *remotetest.Runner {
+			return remotetest.New()
+		}},
+		{typ: "DebPackage", id: "tool", machine: func(*testing.T) *remotetest.Runner {
+			return remotetest.New().When(contains2("dpkg-query"), reply("installed 1.0", 0), 0)
+		}},
+		{typ: "GitCheckout", id: "/srv/repo", machine: func(*testing.T) *remotetest.Runner {
+			return remotetest.New().When(contains2("rev-parse HEAD"), reply(strings.Repeat("a", 40)+"\n#pulumi-homelab#origin\nhttps://x/repo.git\n", 0), 0)
+		}},
+		{typ: "SystemdUnit", id: "t3code", machine: func(*testing.T) *remotetest.Runner {
+			return remotetest.New().When(contains2("systemctl show"), reply("UnitFileState=enabled ActiveState=active 644\n[Service]\nExecStart=/bin/true\n", 0), 0)
+		}},
+		// an archive's source and an installer's script are on no machine: the program declares them
+		{typ: "Archive", id: "mise@/opt/mise/1.0@/opt/mise/current", machine: func(*testing.T) *remotetest.Runner {
+			return remotetest.New().When(contains2("test -d '\\''/opt/mise/current'\\''"),
+				reply("present\n"+ownerMarker+"\nroot:root\n"+versionMarker+"\n", 0), 0)
+		}, declare: func(*testing.T) map[string]property.Value {
+			return map[string]property.Value{
+				"url": property.New("https://x/mise.tar.xz"), "sha256": property.New(strings.Repeat("a", 64)),
+				"binary": property.New("bin/mise"), "healthCommand": property.New("{}/bin/mise --version"), "strip": property.New(1.0),
+			}
+		}, unknowable: []string{"url", "sha256", "binary", "healthCommand", "strip", "format"}},
+		{typ: "OfficialInstall", issue: 164, id: "install-claude@t3code@/mnt/storage/t3code/.local/bin/claude", machine: func(*testing.T) *remotetest.Runner {
+			return remotetest.New().When(contains2("claude'\\'' --version"), reply("2.1.3\n", 0), 0)
+		}, declare: func(*testing.T) map[string]property.Value {
+			return map[string]property.Value{
+				"home": property.New("/mnt/storage/t3code"), "installer": property.New("curl -fsSL https://claude.ai/install.sh | bash"),
+			}
+		}, unknowable: []string{"home", "installer"}},
 	}
 }
 
@@ -195,4 +233,94 @@ func mapDiff(a, b property.Map) []string {
 		}
 	}
 	return out
+}
+
+// The same, from the other end, for types whose fakes are machines that change as the provider
+// writes: a Create, then a Read with only its ID against the machine it left, returns its state.
+type createImportCase struct {
+	typ     string
+	inputs  property.Map
+	machine func() *remotetest.Runner
+	// as above: what only the declaration or the create itself can know
+	unknowable []string
+	issue      int
+}
+
+func createImportCases() []createImportCase {
+	return []createImportCase{
+		{typ: "SshTunnel", issue: 163, unknowable: []string{"writtenDigest"}, inputs: tunnelInputs(testTunnel.Forwards...), machine: func() *remotetest.Runner {
+			return (&fakeTunnelMachine{identity: true, known: true}).runner(testTunnel.Unit, testTunnel)
+		}},
+		{typ: "Directory", inputs: property.NewMap(map[string]property.Value{
+			"path": property.New("/srv/shared"), "mode": property.New("2775"), "owner": property.New("root"), "group": property.New("staff"),
+		}), machine: func() *remotetest.Runner {
+			fake := remotetest.New()
+			statOut := ""
+			fake.When(func(c string) bool { return c == sharedRead }, func(string) remotetest.Reply {
+				if statOut == "" {
+					return remotetest.Reply{Code: 9}
+				}
+				return remotetest.Reply{Stdout: statOut}
+			}, 0)
+			fake.When(func(c string) bool { return c == sharedApply }, func(string) remotetest.Reply {
+				statOut = "directory|2775|root|staff\n"
+				return remotetest.Reply{}
+			}, 0)
+			return fake
+		}},
+		// created says the create made the section, which an import cannot know
+		{typ: "SambaShare", unknowable: []string{"created"}, inputs: property.NewMap(map[string]property.Value{
+			"share": property.New("photos"), "path": property.New("/mnt/photos"), "config": property.New(smbConf),
+			"settings": property.New(property.NewMap(map[string]property.Value{"read only": property.New("no"), "guest ok": property.New("no")})),
+		}), machine: func() *remotetest.Runner {
+			return (&fakeSamba{conf: baseConf + "[after]\n   x = y\n", parses: true}).runner()
+		}},
+		// apply is how the program wants a change applied: in no file
+		{typ: "SambaSetting", unknowable: []string{"apply"}, inputs: property.NewMap(map[string]property.Value{
+			"share": property.New("global"), "key": property.New("netbios name"), "value": property.New("homelab"),
+			"apply": property.New("nmbd"), "config": property.New(smbConf),
+		}), machine: func() *remotetest.Runner {
+			return (&fakeSamba{conf: baseConf, parses: true}).runner()
+		}},
+	}
+}
+
+func TestCreateThenImportReadsTheSameState(t *testing.T) {
+	for _, c := range createImportCases() {
+		t.Run(c.typ, func(t *testing.T) {
+			if c.issue != 0 {
+				t.Skipf("import and create differ: antimatter-studios/pulumi-homelab#%d", c.issue)
+			}
+			s := configured(t, c.machine())
+			created, err := s.Create(p.CreateRequest{Urn: urnOf(c.typ, "created"), Properties: c.inputs})
+			if err != nil {
+				t.Fatalf("create: %v", err)
+			}
+			imported, err := s.Read(p.ReadRequest{ID: created.ID, Urn: urnOf(c.typ, "imported")})
+			if err != nil || imported.ID != created.ID {
+				t.Fatalf("import of %s: %+v %v", created.ID, imported, err)
+			}
+			for _, k := range mapDiff(imported.Properties, created.Properties) {
+				if !slices.Contains(c.unknowable, k) {
+					t.Errorf("%s: import %v, create %v", k, imported.Properties.Get(k), created.Properties.Get(k))
+				}
+			}
+		})
+	}
+}
+
+// Every resource type the provider registers is importable, and has a case in one of the two tests.
+func TestImportEqualsCreateCoversEveryResource(t *testing.T) {
+	covered := map[string]bool{}
+	for _, c := range importCreateCases() {
+		covered[c.typ] = true
+	}
+	for _, c := range createImportCases() {
+		covered[c.typ] = true
+	}
+	for _, c := range replaceCases() {
+		if !covered[c.name()] {
+			t.Errorf("no import-equals-create case for %s", c.name())
+		}
+	}
 }
