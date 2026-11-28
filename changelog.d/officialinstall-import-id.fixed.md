@@ -1,0 +1,1 @@
+- OfficialInstall: an import by `name@account@bin` now returns the ID a create gives, `account:bin`, instead of `name` (#164). Resources already in state keep their stored ID: a refresh returns the ID it was given.

@@ -138,9 +138,11 @@ func TestReadPreservesDeclaredImportInputs(t *testing.T) {
 func TestPackageImportsFromIDOnly(t *testing.T) {
 	tests := []struct {
 		typeName, id, importID, probe, stdout string
-		declaration                           map[string]property.Value
-		unknown                               []string
-		retainedKey, editKey                  string
+		// the ID the import returns, when it is not id: the one a create gives
+		readID               string
+		declaration          map[string]property.Value
+		unknown              []string
+		retainedKey, editKey string
 	}{
 		{
 			typeName: "Archive", id: "mise", importID: "mise@/opt/mise/1.0@/opt/mise/current",
@@ -168,6 +170,7 @@ func TestPackageImportsFromIDOnly(t *testing.T) {
 		{
 			typeName: "OfficialInstall", id: "install-claude",
 			importID: "install-claude@t3code@/mnt/storage/t3code/.local/bin/claude",
+			readID:   "t3code:/mnt/storage/t3code/.local/bin/claude",
 			probe:    "runuser -u 't3code' -- bash -c", stdout: "2.1.3\n",
 			declaration: map[string]property.Value{
 				"account": property.New("t3code"), "home": property.New("/mnt/storage/t3code"),
@@ -189,7 +192,11 @@ func TestPackageImportsFromIDOnly(t *testing.T) {
 			s := configuredServer(t, fake)
 			urn := urnOf(tc.typeName, tc.id)
 			read, err := s.Read(p.ReadRequest{ID: tc.importID, Urn: urn})
-			if err != nil || read.ID != tc.id || !read.Inputs.Get(tc.retainedKey).Equals(tc.declaration[tc.retainedKey]) {
+			wantID := tc.id
+			if tc.readID != "" {
+				wantID = tc.readID
+			}
+			if err != nil || read.ID != wantID || !read.Inputs.Get(tc.retainedKey).Equals(tc.declaration[tc.retainedKey]) {
 				t.Fatalf("read: %+v, %v", read, err)
 			}
 			for _, key := range tc.unknown {

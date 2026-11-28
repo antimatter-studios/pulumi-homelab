@@ -261,10 +261,9 @@ func (GitCheckout) Diff(_ context.Context, req infer.DiffRequest[GitCheckoutArgs
 		DeleteBeforeReplace: true,
 		DetailedDiff:        map[string]p.PropertyDiff{},
 	}
-	if old.Path != args.Path {
+	// either one changing replaces, and names both: the TS's `replaces: ['path', 'url']`
+	if replace {
 		resp.DetailedDiff["path"] = p.PropertyDiff{Kind: p.UpdateReplace}
-	}
-	if old.URL != args.URL {
 		resp.DetailedDiff["url"] = p.PropertyDiff{Kind: p.UpdateReplace}
 	}
 	if old.Commit != args.Commit || !sameCommit(old.Head, old.Commit) {
