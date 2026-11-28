@@ -61,13 +61,30 @@ func TestPosixAclExactRealShell(t *testing.T) {
 		t.Fatalf("diff after read %+v %v", diff, err)
 	}
 
-	// an import of the closed file by id is no change for the same declaration
+	// an import of the closed file by id declares its named entries, owner and group, and is the
+	// state a create of those writes against real getfacl (#161); the mode entries and exact are
+	// not the import's to declare, so the program's declaration of them is an update
 	imported, err := s.Read(p.ReadRequest{ID: created.ID, Urn: aclURN})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if diff, err := s.Diff(p.DiffRequest{ID: created.ID, Urn: aclURN, State: imported.Properties, Inputs: inputs}); err != nil || diff.HasChanges {
-		t.Fatalf("diff after import %+v %v", diff, err)
+	before := d.sh(t, "getfacl -p /srv/docs/.env.vault")
+	recreated, err := s.Create(p.CreateRequest{Urn: aclURN, Properties: imported.Inputs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !recreated.Properties.Equals(imported.Properties) {
+		t.Fatalf("import and create differ:\nimport %v\ncreate %v", imported.Properties, recreated.Properties)
+	}
+	if after := d.sh(t, "getfacl -p /srv/docs/.env.vault"); after != before {
+		t.Fatalf("a create of the imported inputs changed the ACL:\n%s\nwas\n%s", after, before)
+	}
+	if diff, err := s.Diff(p.DiffRequest{ID: created.ID, Urn: aclURN, State: imported.Properties, Inputs: imported.Inputs}); err != nil || diff.HasChanges {
+		t.Fatalf("diff of the import against its own inputs %+v %v", diff, err)
+	}
+	if diff, err := s.Diff(p.DiffRequest{ID: created.ID, Urn: aclURN, State: imported.Properties, Inputs: inputs}); err != nil ||
+		diff.DetailedDiff["entries"].Kind != p.Update || diff.DetailedDiff["exact"].Kind != p.Update {
+		t.Fatalf("diff of the import against the declaration %+v %v", diff, err)
 	}
 
 	// somebody reopening it by hand is drift, and the update closes it again

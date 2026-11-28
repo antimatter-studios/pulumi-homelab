@@ -78,9 +78,8 @@ type PosixAclState struct {
 	DefaultActual  []AclEntryActual  `pulumi:"defaultActual"`
 	Normalise      *AclNormaliseArgs `pulumi:"normalise,optional"`
 	Normalised     *int              `pulumi:"normalised,optional"`
-	// Owner and Group are what getfacl's header says, kept only while they are declared (or for an
-	// import, which cannot know whether they will be), so a state that never declared them is
-	// unchanged.
+	// Owner and Group are what getfacl's header says, kept only while they are declared (an import
+	// by id declares them), so a state that never declared them is unchanged.
 	Owner *string `pulumi:"owner,optional"`
 	Group *string `pulumi:"group,optional"`
 	// Exact is set only when true, and Extra and DefaultExtra are the named entries the path has
@@ -702,9 +701,11 @@ func (PosixAcl) Read(ctx context.Context, req infer.ReadRequest[PosixAclArgs, Po
 	return infer.ReadResponse[PosixAclArgs, PosixAclState]{ID: req.ID, Inputs: inputs, State: state}, nil
 }
 
-// adopted reports a state made by an import that was not given a declaration: it owns no entries
-// yet, and its actual lists record every entry the path had, so that the program's declaration can
-// be checked against them. Every other state has one actual entry per declared entry.
+// adopted reports a state made by an import before #161, when an import by id alone owned no
+// entries and its actual lists recorded every entry the path had, so that the program's
+// declaration could be checked against them. No import makes one now, but states already imported
+// that way keep refreshing and diffing as they did. Every other state has one actual entry per
+// declared entry.
 func adopted(s PosixAclState) bool {
 	return len(s.Actual) != len(s.Entries) || len(s.DefaultActual) != len(s.DefaultEntries)
 }
@@ -727,7 +728,8 @@ func everyEntry(found *aclRead) (access, defaults []AclEntryActual) {
 }
 
 // baseEntries is the owning user::, group:: and other:: access entries, as getfacl reports them:
-// what an import records so a declaration of them can be checked against the path.
+// what an import before #161 recorded, and a refresh of such a state still does,
+// so a declaration of them can be checked against the path.
 func baseEntries(found *aclRead) []AclEntryActual {
 	out := []AclEntryActual{}
 	for _, e := range found.access {
@@ -751,17 +753,21 @@ func recordOwnership(state *PosixAclState, owner, group bool, found *aclRead) {
 	}
 }
 
-// importedAcl is the state and inputs an import establishes.
+// importedAcl is the state and inputs an import establishes: the state a Create of those inputs
+// writes on the same machine, field for field (#161).
 //
 // Given the declaration (a read with inputs), it owns exactly the declared entries and projects
 // what getfacl grants onto them, as the TypeScript read projected live grants onto the saved
 // declaration; an already-satisfied declaration then diffs as no change, and nothing else on the
-// path becomes this resource's. Given only the id, it owns nothing: the inputs list every entry the
-// path has, for the import's generated code, and the diff checks the program's declaration against
-// what the path grants, so a declaration the path already satisfies diffs as no change, and an
-// update after it removes nothing, because nothing was owned before.
+// path becomes this resource's. Given only the id, the inputs are what the path has: every named
+// access entry, every default entry but the mask, and the owner and group by name. The owning
+// access entries are left out, as they always were: they are the mode, which an import leaves to
+// whoever already owns it. exact is left out too: getfacl cannot say whether entries somebody adds
+// later should be removed, and absent is the default that never removes them. The state is then
+// the declared form of those inputs, so it owns every entry it lists, as a create of them would.
 func importedAcl(id string, given PosixAclArgs, found *aclRead) (PosixAclState, PosixAclArgs, error) {
-	if given.Path != "" || len(given.Entries) > 0 || len(given.DefaultEntries) > 0 || given.Normalise != nil {
+	if given.Path != "" || len(given.Entries) > 0 || len(given.DefaultEntries) > 0 || given.Normalise != nil ||
+		given.Owner != nil || given.Group != nil || given.Exact != nil {
 		wanted, err := resolveEntries(id, given.Entries, given.DefaultEntries)
 		if err != nil {
 			return PosixAclState{}, PosixAclArgs{}, err
@@ -784,11 +790,6 @@ func importedAcl(id string, given PosixAclArgs, found *aclRead) (PosixAclState, 
 		return state, given, nil
 	}
 	access, defaults := everyEntry(found)
-	// the owning entries and ownership are recorded for the diff, not offered as inputs: an import
-	// declares only the named entries, and leaves the mode and owner to whoever already owns them
-	state := PosixAclState{Path: id, Entries: []AclEntrySettled{}, DefaultEntries: []AclEntrySettled{},
-		Actual: append(slices.Clone(access), baseEntries(found)...), DefaultActual: defaults}
-	recordOwnership(&state, true, true, found)
 	inputs := PosixAclArgs{Path: id}
 	for _, e := range access {
 		inputs.Entries = append(inputs.Entries, declaredOf(e))
@@ -796,7 +797,17 @@ func importedAcl(id string, given PosixAclArgs, found *aclRead) (PosixAclState, 
 	for _, e := range defaults {
 		inputs.DefaultEntries = append(inputs.DefaultEntries, declaredOf(e))
 	}
-	return state, inputs, nil
+	// an owner or group getfacl can only give as a number (no name for the id) is not declarable,
+	// so it is left alone, as an absent one is
+	if ownershipRefusal(&found.owner, "owner") == "" {
+		owner := found.owner
+		inputs.Owner = &owner
+	}
+	if ownershipRefusal(&found.group, "group") == "" {
+		group := found.group
+		inputs.Group = &group
+	}
+	return importedAcl(id, inputs, found)
 }
 
 func declaredOf(e AclEntryActual) AclEntryArgs {
