@@ -437,3 +437,25 @@ func TestUnitRefusal(t *testing.T) {
 		}
 	})
 }
+
+// An import reads the declaration back from the unit file, so it must be the inverse of tunnelUnit.
+func TestDeclaredInReadsBackTheUnit(t *testing.T) {
+	bound := testTunnel
+	bound.Forwards = []TunnelForward{fwd(20022, 22, "", "ssh"), fwd(20080, 80, "0.0.0.0", "ingress (http)"), fwd(20443, 443), fwd(20444, 443, "", "tls")}
+	bound.RestartSec = 7.5
+	for name, wanted := range map[string]resolvedTunnel{"labelled": testTunnel, "bound, unlabelled, repeated local": bound} {
+		t.Run(name, func(t *testing.T) {
+			got := declaredIn(tunnelUnit(wanted))
+			want := unitDeclaration{To: wanted.To, Port: wanted.Port, Identity: wanted.Identity, RunAs: wanted.RunAs,
+				RestartSec: wanted.RestartSec, Forwards: wanted.Forwards}
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("got %+v\nwant %+v", got, want)
+			}
+		})
+	}
+	t.Run("a file that is not a tunnel unit declares nothing", func(t *testing.T) {
+		if got := declaredIn("edited unit\n"); !reflect.DeepEqual(got, unitDeclaration{}) {
+			t.Fatalf("%+v", got)
+		}
+	})
+}

@@ -158,3 +158,40 @@ func TestGroupPreviewLeavesAnUndeclaredGidUnknown(t *testing.T) {
 		t.Fatalf("declared gid in preview = %v, want 1002", gid)
 	}
 }
+
+// An import (a Read with only the id) gives the inputs the TS gave: name and gid as the machine
+// reports them, renumber false. A Create of those inputs adopts the same group, runs no groupadd,
+// and leaves the same state. antimatter-studios/pulumi-homelab#160
+func TestGroupImportInputsMatchTheMachine(t *testing.T) {
+	fake := remotetest.New().On("getent group 'storage'", remotetest.Reply{Stdout: "storage:x:1002:admin,player\n"})
+	s := configured(t, fake)
+	imported, err := s.Read(p.ReadRequest{ID: "storage", Urn: groupURN})
+	if err != nil || imported.ID != "storage" {
+		t.Fatalf("import %+v %v", imported, err)
+	}
+	if !imported.Inputs.Equals(groupInputs(1002, false)) {
+		t.Fatalf("import inputs %v, want %v", imported.Inputs, groupInputs(1002, false))
+	}
+	created, err := s.Create(p.CreateRequest{Urn: groupURN, Properties: imported.Inputs})
+	if err != nil {
+		t.Fatalf("create of the imported inputs: %v\n%v", err, fake.Commands())
+	}
+	if fake.Ran("groupadd") || fake.Ran("groupmod") {
+		t.Fatalf("create of an existing group changed it: %v", fake.Commands())
+	}
+	if created.ID != imported.ID || !created.Properties.Equals(imported.Properties) {
+		t.Fatalf("create %s %v, import %s %v", created.ID, created.Properties, imported.ID, imported.Properties)
+	}
+}
+
+// A refresh keeps the declared inputs: only an import takes them from the machine.
+func TestGroupRefreshKeepsTheDeclaredInputs(t *testing.T) {
+	fake := remotetest.New().On("getent group 'storage'", remotetest.Reply{Stdout: "storage:x:1003:\n"})
+	s := configured(t, fake)
+	declared := groupInputs(1002, true)
+	read, err := s.Read(p.ReadRequest{ID: "storage", Urn: groupURN, Inputs: declared,
+		Properties: property.NewMap(map[string]property.Value{"name": property.New("storage"), "gid": property.New(1002.0), "renumber": property.New(true)})})
+	if err != nil || !read.Inputs.Equals(declared) || read.Properties.Get("gid").AsNumber() != 1003 {
+		t.Fatalf("refresh %+v %v", read, err)
+	}
+}

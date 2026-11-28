@@ -254,3 +254,34 @@ esac`})
 		t.Fatalf("delete continued after disable failed: %v", fake.Commands())
 	}
 }
+
+// An import by id alone reads the same state a create wrote: port, identity, runAs, restartSec and
+// the forwards' labels come back from the unit file (#163).
+func TestSshTunnelImportReadsTheCreatedState(t *testing.T) {
+	wanted := testTunnel
+	wanted.RestartSec = 30
+	wanted.Forwards = []TunnelForward{fwd(20022, 22, "", "ssh"), fwd(20080, 80, "", "ingress, http"), fwd(20443, 443)}
+	f := &fakeTunnelMachine{identity: true, known: true}
+	s := configured(t, f.runner(wanted.Unit, wanted))
+	inputs := tunnelInputs(wanted.Forwards...).Set("restartSec", property.New(30.0))
+	created, err := s.Create(p.CreateRequest{Urn: tunnelURN, Properties: inputs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	imported, err := s.Read(p.ReadRequest{ID: wanted.Unit, Urn: tunnelURN})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := created.Properties.Delete("writtenDigest")
+	if got := imported.Properties; !got.Equals(want) {
+		t.Fatalf("imported state\n%v\ncreated state\n%v", got, want)
+	}
+	for _, key := range []string{"to", "port", "identity", "runAs", "restartSec", "forwards"} {
+		if !imported.Inputs.Get(key).Equals(created.Properties.Get(key)) {
+			t.Errorf("imported input %s = %v, created %v", key, imported.Inputs.Get(key), created.Properties.Get(key))
+		}
+	}
+	if diff, err := s.Diff(p.DiffRequest{ID: wanted.Unit, Urn: tunnelURN, State: imported.Properties, Inputs: inputs}); err != nil || diff.HasChanges {
+		t.Fatalf("import diff %+v %v", diff, err)
+	}
+}

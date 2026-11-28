@@ -184,7 +184,15 @@ func (Group) Read(ctx context.Context, req infer.ReadRequest[GroupArgs, GroupSta
 	}
 	state := req.State
 	state.Name, state.Gid, state.Members = actual.Name, actual.Gid, actual.Members
-	return infer.ReadResponse[GroupArgs, GroupState]{ID: req.ID, Inputs: req.Inputs, State: state}, nil
+	inputs := req.Inputs
+	if inputs.Name == "" {
+		// an import: no declaration to keep, so the inputs are what the TS gave, its outputs
+		// ({ renumber: state?.renumber ?? false, ...state, ...actual }), so a Create of them settles
+		// the same group with the same number
+		gid, renumber := state.Gid, state.Renumber
+		inputs = GroupArgs{Name: state.Name, Gid: &gid, Renumber: &renumber}
+	}
+	return infer.ReadResponse[GroupArgs, GroupState]{ID: req.ID, Inputs: inputs, State: state}, nil
 }
 
 // Update settles the group under its id; a name change is a replacement, never an update.

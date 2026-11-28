@@ -30,6 +30,8 @@ type replaceRow[A any] struct {
 	mutate   func(*A)
 	replaces []string
 	issue    int
+	// dbr overrides the type's deleteBeforeReplace for this row, where Go differs on purpose
+	dbr *bool
 }
 
 // replaceCase is a type's rules: args are inputs that match state, so only the mutated input
@@ -96,8 +98,12 @@ func (c replaceCase[A, S]) run(t *testing.T) {
 			if len(want) > 0 && !d.HasChanges {
 				t.Errorf("a replacement without HasChanges: %+v", d)
 			}
-			if d.DeleteBeforeReplace != c.dbr {
-				t.Errorf("DeleteBeforeReplace %v, want %v", d.DeleteBeforeReplace, c.dbr)
+			dbr := c.dbr
+			if r.dbr != nil {
+				dbr = *r.dbr
+			}
+			if d.DeleteBeforeReplace != dbr {
+				t.Errorf("DeleteBeforeReplace %v, want %v", d.DeleteBeforeReplace, dbr)
 			}
 		})
 	}
@@ -205,10 +211,10 @@ func replaceCases() []replaceRules {
 				return OfficialInstallState{Account: a.Account, Home: a.Home, Installer: a.Installer, Bin: a.Bin}
 			}),
 			rows: []replaceRow[OfficialInstallArgs]{
-				{field: "account", mutate: func(a *OfficialInstallArgs) { a.Account = "chris" }, replaces: []string{"account", "bin"}, issue: 158},
+				{field: "account", mutate: func(a *OfficialInstallArgs) { a.Account = "chris" }, replaces: []string{"account", "bin"}},
 				{field: "home", mutate: func(a *OfficialInstallArgs) { a.Home = ptr("/srv/t3code") }},
 				{field: "installer", mutate: func(a *OfficialInstallArgs) { a.Installer = ptr("https://y/install.sh") }},
-				{field: "bin", mutate: func(a *OfficialInstallArgs) { a.Bin = "codex" }, replaces: []string{"account", "bin"}, issue: 158},
+				{field: "bin", mutate: func(a *OfficialInstallArgs) { a.Bin = "codex" }, replaces: []string{"account", "bin"}},
 			},
 		},
 		replaceCase[GitCheckoutArgs, GitCheckoutState]{
@@ -220,8 +226,8 @@ func replaceCases() []replaceRules {
 				return GitCheckoutState{URL: a.URL, Path: a.Path, Commit: a.Commit, Head: a.Commit}
 			}),
 			rows: []replaceRow[GitCheckoutArgs]{
-				{field: "url", mutate: func(a *GitCheckoutArgs) { a.URL = "https://y/repo.git" }, replaces: []string{"path", "url"}, issue: 157},
-				{field: "path", mutate: func(a *GitCheckoutArgs) { a.Path = "/srv/other" }, replaces: []string{"path", "url"}, issue: 157},
+				{field: "url", mutate: func(a *GitCheckoutArgs) { a.URL = "https://y/repo.git" }, replaces: []string{"path", "url"}},
+				{field: "path", mutate: func(a *GitCheckoutArgs) { a.Path = "/srv/other" }, replaces: []string{"path", "url"}},
 				{field: "commit", mutate: func(a *GitCheckoutArgs) { a.Commit = strings.Repeat("b", 40) }},
 			},
 		},
@@ -429,7 +435,8 @@ func replaceCases() []replaceRules {
 			}),
 			rows: []replaceRow[SshKeyArgs]{
 				{field: "path", mutate: func(a *SshKeyArgs) { a.Path = "/home/chris/.ssh/other" }, replaces: []string{"path", "type"}},
-				{field: "type", mutate: func(a *SshKeyArgs) { a.Type = ptr("rsa") }, replaces: []string{"path", "type"}, issue: 159},
+				// a new type deletes the old key first, unlike the TypeScript: kept on purpose (#159)
+				{field: "type", mutate: func(a *SshKeyArgs) { a.Type = ptr("rsa") }, replaces: []string{"path", "type"}, dbr: ptr(true)},
 				{field: "bits", mutate: func(a *SshKeyArgs) { a.Bits = ptr(4096) }},
 				{field: "comment", mutate: func(a *SshKeyArgs) { a.Comment = ptr("chris@pi") }},
 				{field: "owner", mutate: func(a *SshKeyArgs) { a.Owner = ptr("chris") }},

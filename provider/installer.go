@@ -136,7 +136,9 @@ func (OfficialInstall) Read(ctx context.Context, req infer.ReadRequest[OfficialI
 		if len(parts) != 3 || parts[0] == "" || parts[1] == "" || parts[2] == "" {
 			return infer.ReadResponse[OfficialInstallArgs, OfficialInstallState]{}, fmt.Errorf("official install import ID must be name@account@bin")
 		}
-		id, inputs.Account, inputs.Bin = parts[0], parts[1], parts[2]
+		// The name only picks the install out; the resource's ID is the one a create gives.
+		inputs.Account, inputs.Bin = parts[1], parts[2]
+		id = inputs.Account + ":" + inputs.Bin
 		state = installState(inputs, "")
 	}
 	m, err := machineFrom(ctx)
@@ -178,14 +180,12 @@ func (OfficialInstall) Diff(_ context.Context, req infer.DiffRequest[OfficialIns
 		"installer": old.Installer != nil && *old.Installer != deref(args.Installer), "bin": old.Bin != args.Bin,
 		"account": old.Account != args.Account, "home": old.Home != nil && *old.Home != deref(args.Home),
 	} {
-		if !changed {
-			continue
-		}
-		kind := p.Update
+		// Like the TypeScript, a change to either one names both account and bin as replaced.
 		if replace && (key == "account" || key == "bin") {
-			kind = p.UpdateReplace
+			resp.DetailedDiff[key] = p.PropertyDiff{Kind: p.UpdateReplace}
+		} else if changed {
+			resp.DetailedDiff[key] = p.PropertyDiff{Kind: p.Update}
 		}
-		resp.DetailedDiff[key] = p.PropertyDiff{Kind: kind}
 	}
 	// Record the declaration once so subsequent edits compare against real inputs.
 	resp.HasChanges = old.Home == nil || old.Installer == nil || len(resp.DetailedDiff) > 0
