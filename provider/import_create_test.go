@@ -103,7 +103,7 @@ func importCreateCases() []importCreateCase {
 			fake.When(contains2("cat '\\''/boot/firmware/config.txt'\\''"), reply(text, 0), 0)
 			return fake
 		}},
-		{typ: "Group", id: "storage", issue: 160, machine: func(*testing.T) *remotetest.Runner {
+		{typ: "Group", id: "storage", machine: func(*testing.T) *remotetest.Runner {
 			return remotetest.New().On("getent group 'storage'", remotetest.Reply{Stdout: "storage:x:1002:admin,player\n"})
 		}},
 		{typ: "PosixAcl", id: "/mnt/pool", machine: func(*testing.T) *remotetest.Runner {
@@ -248,7 +248,7 @@ type createImportCase struct {
 
 func createImportCases() []createImportCase {
 	return []createImportCase{
-		{typ: "SshTunnel", issue: 163, unknowable: []string{"writtenDigest"}, inputs: tunnelInputs(testTunnel.Forwards...), machine: func() *remotetest.Runner {
+		{typ: "SshTunnel", unknowable: []string{"writtenDigest"}, inputs: tunnelInputs(testTunnel.Forwards...), machine: func() *remotetest.Runner {
 			return (&fakeTunnelMachine{identity: true, known: true}).runner(testTunnel.Unit, testTunnel)
 		}},
 		{typ: "Directory", inputs: property.NewMap(map[string]property.Value{
