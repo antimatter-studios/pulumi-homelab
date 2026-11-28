@@ -106,7 +106,7 @@ func importCreateCases() []importCreateCase {
 		{typ: "Group", id: "storage", issue: 160, machine: func(*testing.T) *remotetest.Runner {
 			return remotetest.New().On("getent group 'storage'", remotetest.Reply{Stdout: "storage:x:1002:admin,player\n"})
 		}},
-		{typ: "PosixAcl", id: "/mnt/pool", issue: 161, machine: func(*testing.T) *remotetest.Runner {
+		{typ: "PosixAcl", id: "/mnt/pool", machine: func(*testing.T) *remotetest.Runner {
 			onMachine := bareGetfacl + "user:svc:rwx\ngroup:other:r-x\nmask::rwx\ndefault:user::rwx\ndefault:user:svc:rwx\n"
 			return remotetest.New().On(poolRead, remotetest.Reply{Stdout: onMachine})
 		}},

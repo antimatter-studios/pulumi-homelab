@@ -61,10 +61,10 @@ func TestPosixAclExactRealShell(t *testing.T) {
 		t.Fatalf("diff after read %+v %v", diff, err)
 	}
 
-	// an import of the closed file by id declares its named entries, owner and group, and is the
+	// an import of the closed file by id with #* declares its named entries, owner and group, and is the
 	// state a create of those writes against real getfacl (#161); the mode entries and exact are
 	// not the import's to declare, so the program's declaration of them is an update
-	imported, err := s.Read(p.ReadRequest{ID: created.ID, Urn: aclURN})
+	imported, err := s.Read(p.ReadRequest{ID: created.ID + "#*", Urn: aclURN})
 	if err != nil {
 		t.Fatal(err)
 	}

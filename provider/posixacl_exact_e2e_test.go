@@ -78,11 +78,11 @@ func TestPosixAclExactImportAndDrift(t *testing.T) {
 		t.Fatalf("check %+v %v", checked, err)
 	}
 
-	byID, err := s.Read(p.ReadRequest{ID: "/srv/docs/.env.vault", Urn: aclURN})
+	byID, err := s.Read(p.ReadRequest{ID: "/srv/docs/.env.vault#*", Urn: aclURN})
 	if err != nil {
 		t.Fatal(err)
 	}
-	// the import offers only the named entries as inputs, as it always has
+	// an import of every entry (#*) offers only the named entries as inputs, as it always has
 	if n := byID.Inputs.Get("entries").AsArray().Len(); n != 1 {
 		t.Fatalf("import inputs list %d entries, want the one named entry", n)
 	}

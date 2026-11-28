@@ -522,6 +522,22 @@ than a mystery — and if a `Directory` sets the mode on the same path, it must 
 It owns the entries it names and leaves every other entry alone; `setfacl -b` and `--set` appear
 nowhere, because a pool root already carries the entries that make the whole scheme work.
 
+**Importing: the id says which entries the resource owns**, because Pulumi reads an import by its id
+alone, with none of the program's inputs, whether it comes from `pulumi import` or the `import`
+resource option. An owned entry that the program then leaves out is removed by the next update.
+
+| Import id | Owns |
+|---|---|
+| `/mnt/storage` | no entries (owner and group only), so the next update only adds |
+| `/mnt/storage#*` | every named access entry and every default entry but the mask |
+| `/mnt/storage#group:media,default:group:media` | the listed entries, named as `setfacl -x` names them |
+| `/srv/a#b#` | no entries, for a path that has a `#` in it |
+
+> **Warning — shared paths (`/mnt/storage`, a pool root).** Import these by the bare path, or by
+> `#*` only together with the full declaration of every entry on the path. An import with `#*`
+> followed by a program that lists fewer entries **removes the entries you didn't list** on the next
+> update, which a create of the same declaration would have left alone.
+
 **`exact: true` is the other answer, for a path that must have nobody else on it.** The named
 entries, access and default, are then exactly the declared ones: any other is removed, and one that
 appears later — the share's inherited `group:rogroup`, somebody "fixing" access by hand — is drift on

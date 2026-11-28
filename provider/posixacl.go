@@ -662,7 +662,14 @@ func (PosixAcl) Read(ctx context.Context, req infer.ReadRequest[PosixAclArgs, Po
 	if err != nil {
 		return infer.ReadResponse[PosixAclArgs, PosixAclState]{}, err
 	}
-	actual, err := readAcl(ctx, m, req.ID)
+	path, owned := req.ID, aclOwned{}
+	importing := req.State.Path == ""
+	if importing && !declaresAnything(req.Inputs) {
+		if path, owned, err = parseAclImportID(req.ID); err != nil {
+			return infer.ReadResponse[PosixAclArgs, PosixAclState]{}, err
+		}
+	}
+	actual, err := readAcl(ctx, m, path)
 	if err != nil {
 		return infer.ReadResponse[PosixAclArgs, PosixAclState]{}, err
 	}
@@ -671,13 +678,13 @@ func (PosixAcl) Read(ctx context.Context, req infer.ReadRequest[PosixAclArgs, Po
 	}
 	state := req.State
 	inputs := req.Inputs
-	if state.Path == "" {
+	if importing {
 		// an import: nothing remembered about what this resource owns
-		state, inputs, err = importedAcl(req.ID, req.Inputs, actual)
+		state, inputs, err = importedAcl(path, req.Inputs, actual, owned)
 		if err != nil {
 			return infer.ReadResponse[PosixAclArgs, PosixAclState]{}, err
 		}
-		return infer.ReadResponse[PosixAclArgs, PosixAclState]{ID: req.ID, Inputs: inputs, State: state}, nil
+		return infer.ReadResponse[PosixAclArgs, PosixAclState]{ID: path, Inputs: inputs, State: state}, nil
 	}
 	if state.Entries == nil {
 		state.Entries = []AclEntrySettled{}
@@ -753,21 +760,78 @@ func recordOwnership(state *PosixAclState, owner, group bool, found *aclRead) {
 	}
 }
 
+// aclOwned is what an import by id takes ownership of, from the id: every entry on the path, the
+// listed ones, or (a bare path) none.
+type aclOwned struct {
+	all    bool
+	listed []aclStep
+}
+
+// declaresAnything reports a read given the program's declaration rather than only an id.
+func declaresAnything(given PosixAclArgs) bool {
+	return given.Path != "" || len(given.Entries) > 0 || len(given.DefaultEntries) > 0 || given.Normalise != nil ||
+		given.Owner != nil || given.Group != nil || given.Exact != nil
+}
+
+// parseAclImportID splits an import id into the path and what the import owns. Pulumi reads an
+// import by id alone, with no inputs, both for `pulumi import` and for the import resource option,
+// so the id is the only place that can say which entries the resource should own:
+//
+//   - /mnt/pool owns no entries, so the update that follows an import never removes one: the
+//     form for a shared path, and for the import resource option.
+//   - /mnt/pool#* owns every named access entry and every default entry but the mask, the form for
+//     `pulumi import`, whose generated code then declares all of them.
+//   - /mnt/pool#user:svc,default:user:svc owns the listed entries, as setfacl -x names them.
+//   - /mnt/pool# owns none, for a path that itself has a # in it.
+func parseAclImportID(id string) (string, aclOwned, error) {
+	hash := strings.LastIndex(id, "#")
+	if hash < 0 {
+		return id, aclOwned{}, nil
+	}
+	path, spec := id[:hash], id[hash+1:]
+	switch spec {
+	case "":
+		return path, aclOwned{}, nil
+	case "*":
+		return path, aclOwned{all: true}, nil
+	}
+	owned := aclOwned{}
+	for _, part := range strings.Split(spec, ",") {
+		scope := acl.Access
+		rest := part
+		if r, ok := strings.CutPrefix(part, "default:"); ok {
+			scope, rest = acl.Default, r
+		} else if r, ok := strings.CutPrefix(part, "d:"); ok {
+			scope, rest = acl.Default, r
+		}
+		kind, name, _ := strings.Cut(rest, ":")
+		switch acl.EntryType(kind) {
+		case acl.User, acl.Group, acl.Other:
+		default:
+			return "", aclOwned{}, fmt.Errorf("import id %q: %q is not an entry; write user:NAME, group:NAME, "+
+				"user:, group:, other: or any of them after default:, separated by commas, or * for every entry", id, part)
+		}
+		entry := acl.EntryArgs{Type: acl.EntryType(kind), Name: name}
+		if refusal := entryRefusal(entry, scope); refusal != "" {
+			return "", aclOwned{}, fmt.Errorf("import id %q: %s: %s", id, part, refusal)
+		}
+		owned.listed = append(owned.listed, aclStep{Entry: entry, Scope: scope})
+	}
+	return path, owned, nil
+}
+
 // importedAcl is the state and inputs an import establishes: the state a Create of those inputs
 // writes on the same machine, field for field (#161).
 //
-// Given the declaration (a read with inputs), it owns exactly the declared entries and projects
-// what getfacl grants onto them, as the TypeScript read projected live grants onto the saved
-// declaration; an already-satisfied declaration then diffs as no change, and nothing else on the
-// path becomes this resource's. Given only the id, the inputs are what the path has: every named
-// access entry, every default entry but the mask, and the owner and group by name. The owning
-// access entries are left out, as they always were: they are the mode, which an import leaves to
-// whoever already owns it. exact is left out too: getfacl cannot say whether entries somebody adds
-// later should be removed, and absent is the default that never removes them. The state is then
-// the declared form of those inputs, so it owns every entry it lists, as a create of them would.
-func importedAcl(id string, given PosixAclArgs, found *aclRead) (PosixAclState, PosixAclArgs, error) {
-	if given.Path != "" || len(given.Entries) > 0 || len(given.DefaultEntries) > 0 || given.Normalise != nil ||
-		given.Owner != nil || given.Group != nil || given.Exact != nil {
+// Given the declaration, it owns exactly the declared entries and projects what getfacl grants
+// onto them; an already-satisfied declaration then diffs as no change, and nothing else on the
+// path becomes this resource's. Given only the id, the inputs are the entries the id says to own
+// (see parseAclImportID), as getfacl reports them, and the owner and group by name. exact is left
+// out: getfacl cannot say whether entries somebody adds later should be removed, and absent is the
+// default that never removes them. The state is then the declared form of those inputs, so it owns
+// what it lists, as a create of them would, and nothing else.
+func importedAcl(id string, given PosixAclArgs, found *aclRead, owned aclOwned) (PosixAclState, PosixAclArgs, error) {
+	if declaresAnything(given) {
 		wanted, err := resolveEntries(id, given.Entries, given.DefaultEntries)
 		if err != nil {
 			return PosixAclState{}, PosixAclArgs{}, err
@@ -789,13 +853,32 @@ func importedAcl(id string, given PosixAclArgs, found *aclRead) (PosixAclState, 
 		given.Path = id
 		return state, given, nil
 	}
-	access, defaults := everyEntry(found)
 	inputs := PosixAclArgs{Path: id}
-	for _, e := range access {
-		inputs.Entries = append(inputs.Entries, declaredOf(e))
+	if owned.all {
+		access, defaults := everyEntry(found)
+		for _, e := range access {
+			inputs.Entries = append(inputs.Entries, declaredOf(e))
+		}
+		for _, e := range defaults {
+			inputs.DefaultEntries = append(inputs.DefaultEntries, declaredOf(e))
+		}
 	}
-	for _, e := range defaults {
-		inputs.DefaultEntries = append(inputs.DefaultEntries, declaredOf(e))
+	for _, o := range owned.listed {
+		list := found.access
+		if o.Scope == acl.Default {
+			list = found.defaults
+		}
+		e := acl.FindACLEntry(list, o.Entry)
+		if e.Perms == "" {
+			return PosixAclState{}, PosixAclArgs{}, fmt.Errorf("the import names %s, and %s has no such entry",
+				acl.FormatRemoval(o.Entry.Type, o.Entry.Name, o.Scope), id)
+		}
+		d := declaredOf(AclEntryActual{Type: string(e.Type), Name: e.Name, Perms: e.Perms})
+		if o.Scope == acl.Default {
+			inputs.DefaultEntries = append(inputs.DefaultEntries, d)
+		} else {
+			inputs.Entries = append(inputs.Entries, d)
+		}
 	}
 	// an owner or group getfacl can only give as a number (no name for the id) is not declarable,
 	// so it is left alone, as an absent one is
@@ -807,7 +890,7 @@ func importedAcl(id string, given PosixAclArgs, found *aclRead) (PosixAclState, 
 		group := found.group
 		inputs.Group = &group
 	}
-	return importedAcl(id, inputs, found)
+	return importedAcl(id, inputs, found, aclOwned{})
 }
 
 func declaredOf(e AclEntryActual) AclEntryArgs {
