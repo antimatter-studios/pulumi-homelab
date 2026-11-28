@@ -788,6 +788,10 @@ unlike rclone's obscured passwords there is nothing to compare it against, so it
 in a state file. `delete` refuses without `allowDelete`, because a key may be trusted somewhere this
 stack has never heard of.
 
+**Changing `type` regenerates the key.** The old pair is deleted before the new one is generated at
+the same path, since both can't be there at once. So the old public key stops working everywhere it
+was authorised: re-authorise the new one. A change of `path` creates the new key first.
+
 **`SshKey` takes `owner` and `group`, and the two halves are not treated alike.** `ssh-keygen` runs
 under escalation, so without an owner the pair lands root-owned and the service account it was made
 for cannot read its own private key. The mode is not safe to leave to `ssh-keygen` either: it

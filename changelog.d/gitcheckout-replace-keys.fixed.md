@@ -1,0 +1,1 @@
+- GitCheckout: a change to `path` or `url` now names both as replaced in the preview, as the TypeScript did.

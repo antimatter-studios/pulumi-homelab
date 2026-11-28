@@ -395,7 +395,9 @@ func TestDebian13OfficialInstall(t *testing.T) {
 	for field, changed := range map[string]string{"account": "someone-else", "bin": home + "/different-bin"} {
 		t.Run("replaces on "+field, func(t *testing.T) {
 			diff, err := s.Diff(p.DiffRequest{ID: read.ID, Urn: urn, State: read.Properties, Inputs: inputs.Set(field, property.New(changed))})
-			if err != nil || !diff.HasChanges || diff.DeleteBeforeReplace || len(diff.DetailedDiff) != 1 || diff.DetailedDiff[field].Kind != p.UpdateReplace {
+			// Either field changing replaces on both, as the TypeScript did (#158).
+			if err != nil || !diff.HasChanges || diff.DeleteBeforeReplace || len(diff.DetailedDiff) != 2 ||
+				diff.DetailedDiff["account"].Kind != p.UpdateReplace || diff.DetailedDiff["bin"].Kind != p.UpdateReplace {
 				t.Fatalf("diff: %+v, %v", diff, err)
 			}
 		})
