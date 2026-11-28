@@ -176,7 +176,7 @@ func importCreateCases() []importCreateCase {
 				"binary": property.New("bin/mise"), "healthCommand": property.New("{}/bin/mise --version"), "strip": property.New(1.0),
 			}
 		}, unknowable: []string{"url", "sha256", "binary", "healthCommand", "strip", "format"}},
-		{typ: "OfficialInstall", issue: 164, id: "install-claude@t3code@/mnt/storage/t3code/.local/bin/claude", machine: func(*testing.T) *remotetest.Runner {
+		{typ: "OfficialInstall", id: "install-claude@t3code@/mnt/storage/t3code/.local/bin/claude", machine: func(*testing.T) *remotetest.Runner {
 			return remotetest.New().When(contains2("claude'\\'' --version"), reply("2.1.3\n", 0), 0)
 		}, declare: func(*testing.T) map[string]property.Value {
 			return map[string]property.Value{

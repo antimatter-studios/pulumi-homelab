@@ -136,7 +136,9 @@ func (OfficialInstall) Read(ctx context.Context, req infer.ReadRequest[OfficialI
 		if len(parts) != 3 || parts[0] == "" || parts[1] == "" || parts[2] == "" {
 			return infer.ReadResponse[OfficialInstallArgs, OfficialInstallState]{}, fmt.Errorf("official install import ID must be name@account@bin")
 		}
-		id, inputs.Account, inputs.Bin = parts[0], parts[1], parts[2]
+		// The name only picks the install out; the resource's ID is the one a create gives.
+		inputs.Account, inputs.Bin = parts[1], parts[2]
+		id = inputs.Account + ":" + inputs.Bin
 		state = installState(inputs, "")
 	}
 	m, err := machineFrom(ctx)
