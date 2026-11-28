@@ -262,6 +262,13 @@ func settleRemote(ctx context.Context, m *machine, args RcloneRemoteArgs) (Rclon
 }
 
 // Create writes the remote, unless it is already there as declared.
+// WireDependencies marks the credentials secret in every response. Without it Create returned an
+// empty secrets map unmarked while Read returned it marked, so a refresh after a create could show
+// a spurious secrets diff (#166).
+func (RcloneRemote) WireDependencies(f infer.FieldSelector, _ *RcloneRemoteArgs, state *RcloneRemoteState) {
+	f.OutputField(&state.Secrets).AlwaysSecret()
+}
+
 func (RcloneRemote) Create(ctx context.Context, req infer.CreateRequest[RcloneRemoteArgs]) (infer.CreateResponse[RcloneRemoteState], error) {
 	args := req.Inputs
 	if req.DryRun {
