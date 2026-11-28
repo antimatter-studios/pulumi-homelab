@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -102,7 +103,16 @@ func transportConfig(
 		tc.ConnectTimeout = time.Duration(cfg.Timeout) * time.Second
 	}
 	if cfg.IdentityFile != "" {
-		data, err := readFile(cfg.IdentityFile)
+		path := cfg.IdentityFile
+		// A leading ~/ is the home directory, as ssh -i read it in the TypeScript provider.
+		if rest, ok := strings.CutPrefix(path, "~/"); ok {
+			home, found := lookupEnv("HOME")
+			if !found || home == "" {
+				return transport.Config{}, errors.New("homelab:identityFile starts with ~/, but HOME is not set; give an absolute path")
+			}
+			path = filepath.Join(home, rest)
+		}
+		data, err := readFile(path)
 		if err != nil {
 			return transport.Config{}, fmt.Errorf("homelab:identityFile: %w", err)
 		}

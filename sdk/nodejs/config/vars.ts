@@ -175,7 +175,7 @@ Object.defineProperty(exports, "sudoPassword", {
 });
 
 /**
- * Optional seconds each hop's connect and ssh handshake may take before the host is called dead. Defaults to 30.
+ * Optional seconds each hop's connect and ssh handshake may take before the host is called dead. Defaults to 30 when unset; 0 and negative values are refused.
  */
 export declare const timeout: number | undefined;
 Object.defineProperty(exports, "timeout", {

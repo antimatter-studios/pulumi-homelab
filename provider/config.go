@@ -67,7 +67,7 @@ func (c *Config) Annotate(a infer.Annotator) {
 	a.Describe(&c.AgentSocketEnv, "Name of the environment variable holding the agent socket path, e.g. CHORE_AGENT_SOCK.")
 	a.Describe(&c.Identity, "Optional explicit private key to authenticate with.")
 	a.Describe(&c.IdentityFile, "Optional path to a public key (a .pub file). Only the agent key that matches it is offered, to every hop, so a machine with a low MaxAuthTries never sees the rest of the agent's keys. The private half never leaves the agent and is never read.")
-	a.Describe(&c.Timeout, "Optional seconds each hop's connect and ssh handshake may take before the host is called dead. Defaults to 30.")
+	a.Describe(&c.Timeout, "Optional seconds each hop's connect and ssh handshake may take before the host is called dead. Defaults to 30 when unset; 0 and negative values are refused.")
 	a.Describe(&c.HostKeys, "Pinned host keys of the machine. Exactly one of hostKeys and hostKeysFile is required.")
 	a.Describe(&c.HostKeysFile, "Project file holding the machine's host keys, in known_hosts format.")
 	a.Describe(&c.ReadSSHConfig, "Whether ~/.ssh/config may be read. Required.")

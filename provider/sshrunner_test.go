@@ -218,10 +218,25 @@ func TestIdentityFileConfig(t *testing.T) {
 	if err != nil || got.AgentKey == nil || !bytes.Equal(got.AgentKey.Marshal(), pub.Marshal()) || got.Identity != nil {
 		t.Fatalf("got %v %v", got.AgentKey, err)
 	}
+	encrypted, err := ssh.MarshalPrivateKeyWithPassphrase(priv, "", []byte("passphrase"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	files["/k/encrypted"] = pem.EncodeToMemory(encrypted)
+	files["/home/me/.ssh/s1.pub"] = ssh.MarshalAuthorizedKey(pub)
+	home := env(map[string]string{"CHORE_AGENT_SOCK": "/s", "HOME": "/home/me"})
+	cfg.IdentityFile = "~/.ssh/s1.pub"
+	if got, err := transportConfig(cfg, home, read); err != nil || !bytes.Equal(got.AgentKey.Marshal(), pub.Marshal()) {
+		t.Fatalf("~/ path: %v %v", got.AgentKey, err)
+	}
+	if _, err := transportConfig(cfg, env(map[string]string{"CHORE_AGENT_SOCK": "/s"}), read); err == nil || !strings.Contains(err.Error(), "HOME is not set") {
+		t.Fatalf("~/ without HOME: %v", err)
+	}
 	for path, want := range map[string]string{
-		"/k/s1":      "is a private key",
-		"/k/junk":    "is not a public key",
-		"/k/missing": "homelab:identityFile: no such file",
+		"/k/s1":        "is a private key",
+		"/k/encrypted": "is a private key",
+		"/k/junk":      "is not a public key",
+		"/k/missing":   "homelab:identityFile: no such file",
 	} {
 		cfg.IdentityFile = path
 		if _, err := transportConfig(cfg, env(map[string]string{"CHORE_AGENT_SOCK": "/s"}), read); err == nil || !strings.Contains(err.Error(), want) {

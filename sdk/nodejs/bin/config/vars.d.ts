@@ -60,7 +60,7 @@ export declare const strictHostKeyChecking: boolean | undefined;
  */
 export declare const sudoPassword: string | undefined;
 /**
- * Optional seconds each hop's connect and ssh handshake may take before the host is called dead. Defaults to 30.
+ * Optional seconds each hop's connect and ssh handshake may take before the host is called dead. Defaults to 30 when unset; 0 and negative values are refused.
  */
 export declare const timeout: number | undefined;
 /**

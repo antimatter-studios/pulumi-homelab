@@ -86,7 +86,7 @@ func GetSudoPassword(ctx *pulumi.Context) string {
 	return config.Get(ctx, "homelab:sudoPassword")
 }
 
-// Optional seconds each hop's connect and ssh handshake may take before the host is called dead. Defaults to 30.
+// Optional seconds each hop's connect and ssh handshake may take before the host is called dead. Defaults to 30 when unset; 0 and negative values are refused.
 func GetTimeout(ctx *pulumi.Context) int {
 	return config.GetInt(ctx, "homelab:timeout")
 }

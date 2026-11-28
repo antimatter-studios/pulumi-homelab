@@ -93,7 +93,7 @@ type providerArgs struct {
 	StrictHostKeyChecking *bool `pulumi:"strictHostKeyChecking"`
 	// The sudo password, required when escalation is "sudo-password" and refused otherwise.
 	SudoPassword *string `pulumi:"sudoPassword"`
-	// Optional seconds each hop's connect and ssh handshake may take before the host is called dead. Defaults to 30.
+	// Optional seconds each hop's connect and ssh handshake may take before the host is called dead. Defaults to 30 when unset; 0 and negative values are refused.
 	Timeout *int `pulumi:"timeout"`
 	// User to connect as. Required.
 	User *string `pulumi:"user"`
@@ -131,7 +131,7 @@ type ProviderArgs struct {
 	StrictHostKeyChecking pulumi.BoolPtrInput
 	// The sudo password, required when escalation is "sudo-password" and refused otherwise.
 	SudoPassword pulumi.StringPtrInput
-	// Optional seconds each hop's connect and ssh handshake may take before the host is called dead. Defaults to 30.
+	// Optional seconds each hop's connect and ssh handshake may take before the host is called dead. Defaults to 30 when unset; 0 and negative values are refused.
 	Timeout pulumi.IntPtrInput
 	// User to connect as. Required.
 	User pulumi.StringPtrInput
