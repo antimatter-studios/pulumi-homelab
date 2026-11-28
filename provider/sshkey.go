@@ -307,7 +307,11 @@ func (SshKey) Update(ctx context.Context, req infer.UpdateRequest[SshKeyArgs, Ss
 	return infer.UpdateResponse[SshKeyState]{Output: state}, err
 }
 
-// Diff replaces a different path or algorithm. An algorithm change at the same path deletes first.
+// Diff replaces a different path or algorithm. An algorithm change at the same path deletes first,
+// on purpose (#131, kept by decision on #159), where the TypeScript created first: a key of the new
+// type cannot be generated at a path the old key still occupies, so create-first would fail, or
+// overwrite the old pair before Pulumi deletes it. A new type is a new key: the old public key
+// stops working wherever it was authorised.
 func (SshKey) Diff(_ context.Context, req infer.DiffRequest[SshKeyArgs, SshKeyState]) (p.DiffResponse, error) {
 	old, a := req.State, req.Inputs
 	keyType := orDefault(a.Type, "ed25519")
