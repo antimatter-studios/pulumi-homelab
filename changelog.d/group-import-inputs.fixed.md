@@ -1,0 +1,1 @@
+- Import a Group with its name, gid and renumber, as the TypeScript did, instead of empty inputs that made a create run `groupadd ''`.
