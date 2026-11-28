@@ -46,8 +46,20 @@ func noContent(t *testing.T, commands []string) {
 	}
 }
 
-// A file already closed by hand imports by id as no change, and then a hand edit that reopens it
-// is drift that the next update closes again.
+// legacyVaultImport is the state an import of the closed vault file by id alone wrote before #161,
+// as captured from that provider.
+func legacyVaultImport() property.Map {
+	return property.NewMap(map[string]property.Value{
+		"path": property.New("/srv/docs/.env.vault"), "entries": property.New([]property.Value{}), "defaultEntries": property.New([]property.Value{}),
+		"actual": actualValue([4]string{"user", "t3code", "r--", "r--"}, [4]string{"user", "", "rw-", "rw-"},
+			[4]string{"group", "", "rw-", "rw-"}, [4]string{"other", "", "---", "---"}),
+		"defaultActual": property.New([]property.Value{}),
+		"owner":         property.New("root"), "group": property.New("rwgroup"),
+	})
+}
+
+// A file already closed by hand, imported by id before #161, is no change, and then a hand edit
+// that reopens it is drift that the next update closes again.
 func TestPosixAclExactImportAndDrift(t *testing.T) {
 	fake := remotetest.New()
 	getfacl := vaultClosed
@@ -66,20 +78,21 @@ func TestPosixAclExactImportAndDrift(t *testing.T) {
 		t.Fatalf("check %+v %v", checked, err)
 	}
 
-	imported, err := s.Read(p.ReadRequest{ID: "/srv/docs/.env.vault", Urn: aclURN})
+	byID, err := s.Read(p.ReadRequest{ID: "/srv/docs/.env.vault#*", Urn: aclURN})
 	if err != nil {
 		t.Fatal(err)
 	}
-	// the import offers only the named entries as inputs, as it always has
-	if n := imported.Inputs.Get("entries").AsArray().Len(); n != 1 {
+	// an import of every entry (#*) offers only the named entries as inputs, as it always has
+	if n := byID.Inputs.Get("entries").AsArray().Len(); n != 1 {
 		t.Fatalf("import inputs list %d entries, want the one named entry", n)
 	}
+	imported := struct{ Properties property.Map }{legacyVaultImport()}
 	diff, err := s.Diff(p.DiffRequest{ID: "/srv/docs/.env.vault", Urn: aclURN, State: imported.Properties, Inputs: checked.Inputs})
 	if err != nil || diff.HasChanges {
 		t.Fatalf("importing a file that already matches diffs: %+v %v", diff, err)
 	}
 
-	// the owner, a base entry or an extra named entry differing is each a change on the import
+	// the owner, a base entry or an extra named entry differing is each a change on a refresh of the import
 	for _, c := range []struct {
 		name    string
 		getfacl string
@@ -90,7 +103,7 @@ func TestPosixAclExactImportAndDrift(t *testing.T) {
 		{"an undeclared reader", strings.Replace(vaultClosed, "mask::", "group:rogroup:r--\nmask::", 1), "entries"},
 	} {
 		getfacl = c.getfacl
-		read, err := s.Read(p.ReadRequest{ID: "/srv/docs/.env.vault", Urn: aclURN})
+		read, err := s.Read(p.ReadRequest{ID: "/srv/docs/.env.vault", Urn: aclURN, Properties: imported.Properties, Inputs: checked.Inputs})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -102,7 +115,7 @@ func TestPosixAclExactImportAndDrift(t *testing.T) {
 
 	// an update from the adopted state removes the undeclared reader, because the declaration is exact
 	getfacl = strings.Replace(vaultClosed, "mask::", "group:rogroup:r--\nmask::", 1)
-	drifted, err := s.Read(p.ReadRequest{ID: "/srv/docs/.env.vault", Urn: aclURN})
+	drifted, err := s.Read(p.ReadRequest{ID: "/srv/docs/.env.vault", Urn: aclURN, Properties: imported.Properties, Inputs: checked.Inputs})
 	if err != nil {
 		t.Fatal(err)
 	}
