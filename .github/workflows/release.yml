@@ -161,6 +161,9 @@ jobs:
       - name: Go SDK
         # Go resolves subdirectory modules from prefixed tags. The stamped commit is reachable
         # through the Go module tag, while vX.Y.Z still points to the green main commit.
+        # Only for a repository that ships a Go SDK: pulumi-github-runners has the Node.js SDK alone,
+        # and its v0.6.0 publish failed here on the missing sdk/go/pulumi-plugin.json.
+        if: hashFiles('src/sdk/go/pulumi-plugin.json') != ''
         working-directory: src
         env:
           V: ${{ needs.version.outputs.version }}
