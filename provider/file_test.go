@@ -252,7 +252,9 @@ func TestManagedFileLifecycle(t *testing.T) {
 	}
 }
 
-func TestManagedFileLegacyDigest(t *testing.T) {
+// The digest hashes the bytes on disk. State from before hashed the declared content, so a
+// declaration without a final newline diffs exactly once, and that update writes nothing.
+func TestManagedFileDigestHashesTheWrittenBytes(t *testing.T) {
 	const path = "/srv/www/page.html"
 	const content = "one"
 	disk := &fakeDisk{path: path, content: content + "\n", stat: "640 www-data www-data", exists: true}
@@ -263,48 +265,74 @@ func TestManagedFileLegacyDigest(t *testing.T) {
 	s := configured(t, fake)
 
 	inputs := fileInputs(path, content).Set("reloadSystemd", property.New(true))
-	legacyDigest := digestOf([]byte(content))
-	legacyState := property.NewMap(map[string]property.Value{
+	written := digestOf([]byte(content + "\n"))
+	oldState := property.NewMap(map[string]property.Value{
 		"path": property.New(path), "mode": property.New(w.mode),
 		"owner": property.New(w.owner), "group": property.New(w.group),
-		"reloadSystemd": property.New(true), "digest": property.New(legacyDigest),
+		"reloadSystemd": property.New(true), "digest": property.New(digestOf([]byte(content))),
 	})
-	normalizedDigest := digestOf([]byte(content + "\n"))
-	for _, state := range []property.Map{legacyState, legacyState.Set("digest", property.New(normalizedDigest))} {
-		diff, err := s.Diff(p.DiffRequest{ID: path, Urn: fileURN, State: state, OldInputs: inputs, Inputs: inputs})
-		if err != nil || diff.HasChanges {
-			t.Fatalf("unchanged content diff: %+v %v", diff, err)
+	diffOf := func(state, in property.Map) p.DiffResponse {
+		t.Helper()
+		diff, err := s.Diff(p.DiffRequest{ID: path, Urn: fileURN, State: state, OldInputs: in, Inputs: in})
+		if err != nil {
+			t.Fatal(err)
 		}
-		read, err := s.Read(p.ReadRequest{ID: path, Urn: fileURN, Properties: state, Inputs: inputs})
-		if err != nil || read.Properties.Get("digest").AsString() != state.Get("digest").AsString() {
-			t.Fatalf("refresh changed the digest representation: %+v %v", read, err)
-		}
-		more := inputs.Set("content", property.New(content+"\n\n"))
-		diff, err = s.Diff(p.DiffRequest{ID: path, Urn: fileURN, State: read.Properties, OldInputs: inputs, Inputs: more})
-		if err != nil || !diff.HasChanges || diff.DetailedDiff["content"].Kind != p.Update {
-			t.Fatalf("real change diff: %+v %v", diff, err)
-		}
+		return diff
 	}
 
+	// the one-time update: an old-form digest diffs, and the update records the new one without writing
+	if diff := diffOf(oldState, inputs); !diff.HasChanges || diff.DetailedDiff["content"].Kind != p.Update {
+		t.Fatalf("an old-form digest should diff once: %+v", diff)
+	}
+	migrated, err := s.Update(p.UpdateRequest{ID: path, Urn: fileURN, State: oldState, OldInputs: inputs, Inputs: inputs})
+	if err != nil || disk.writes != 0 {
+		t.Fatalf("the one-time update wrote the file: %v, writes %d", err, disk.writes)
+	}
+	if got := migrated.Properties.Get("digest").AsString(); got != written {
+		t.Fatalf("digest after the one-time update %s, want %s", got, written)
+	}
+	if got := migrated.Properties.Get("writtenDigest"); !got.IsString() || got.AsString() != written {
+		t.Fatalf("the one-time update did not record the written digest: %v", got)
+	}
+	if diff := diffOf(migrated.Properties, inputs); diff.HasChanges {
+		t.Fatalf("diff after the one-time update: %+v", diff)
+	}
+
+	// (a) a refresh of the file as written changes nothing
+	read, err := s.Read(p.ReadRequest{ID: path, Urn: fileURN, Properties: migrated.Properties, Inputs: inputs})
+	if err != nil || read.Properties.Get("digest").AsString() != written {
+		t.Fatalf("refresh: %+v %v", read, err)
+	}
+	if diff := diffOf(read.Properties, inputs); diff.HasChanges {
+		t.Fatalf("diff after refresh: %+v", diff)
+	}
+
+	// (b) the final newline removed by hand is drift
 	disk.content = content
-	drifted, err := s.Read(p.ReadRequest{ID: path, Urn: fileURN, Properties: legacyState, Inputs: inputs})
+	drifted, err := s.Read(p.ReadRequest{ID: path, Urn: fileURN, Properties: migrated.Properties, Inputs: inputs})
 	if err != nil {
 		t.Fatal(err)
 	}
-	diff, err := s.Diff(p.DiffRequest{ID: path, Urn: fileURN, State: drifted.Properties, OldInputs: inputs, Inputs: inputs})
-	if err != nil || !diff.HasChanges || diff.DetailedDiff["content"].Kind != p.Update {
-		t.Fatalf("missing newline on a legacy file did not report drift: %+v %v", diff, err)
+	if diff := diffOf(drifted.Properties, inputs); !diff.HasChanges || diff.DetailedDiff["content"].Kind != p.Update {
+		t.Fatalf("a final newline removed by hand did not report drift: %+v", diff)
 	}
 	disk.content = content + "\n"
 
-	updated, err := s.Update(p.UpdateRequest{ID: path, Urn: fileURN, State: legacyState, OldInputs: inputs, Inputs: inputs})
-	if err != nil || updated.Properties.Get("digest").AsString() != legacyDigest || disk.writes != 0 {
-		t.Fatalf("no-op update changed the legacy digest or wrote the file: %+v %v, writes %d", updated, err, disk.writes)
+	// (c) a real change diffs, and its update writes
+	more := inputs.Set("content", property.New(content+"\n\n"))
+	if diff := diffOf(read.Properties, more); !diff.HasChanges || diff.DetailedDiff["content"].Kind != p.Update {
+		t.Fatalf("real change diff: %+v", diff)
 	}
 	nextInputs := fileInputs(path, changed.content)
-	updated, err = s.Update(p.UpdateRequest{ID: path, Urn: fileURN, State: legacyState, OldInputs: inputs, Inputs: nextInputs})
+	updated, err := s.Update(p.UpdateRequest{ID: path, Urn: fileURN, State: read.Properties, OldInputs: inputs, Inputs: nextInputs})
 	if err != nil || updated.Properties.Get("digest").AsString() != digestOf([]byte("two\n")) || disk.writes != 1 {
-		t.Fatalf("real update should write and record the normalized digest: %+v %v, writes %d", updated, err, disk.writes)
+		t.Fatalf("real update should write and record the written digest: %+v %v, writes %d", updated, err, disk.writes)
+	}
+
+	// (d) an update of an unchanged file writes nothing
+	disk.content = "two\n"
+	if _, err := s.Update(p.UpdateRequest{ID: path, Urn: fileURN, State: updated.Properties, OldInputs: nextInputs, Inputs: nextInputs}); err != nil || disk.writes != 1 {
+		t.Fatalf("an unchanged update wrote: %v, writes %d", err, disk.writes)
 	}
 }
 

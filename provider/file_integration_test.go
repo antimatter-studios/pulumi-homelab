@@ -284,7 +284,10 @@ func TestManagedFileRefreshWithNormalizedNewline(t *testing.T) {
 	}
 }
 
-func TestManagedFileDeleteChecksLegacyDigestAgainstWrittenBytes(t *testing.T) {
+// State from before the digest hashed the written bytes has no writtenDigest and hashes the
+// declaration. Its one-time update writes nothing and records the written digest, after which the
+// deletion guard (#131) deletes the file as written and keeps one edited by hand.
+func TestManagedFileOneTimeUpdateArmsTheDeleteGuard(t *testing.T) {
 	d := startDebian(t)
 	s := realServer(t, d)
 	const path = "/etc/demo/legacy.conf"
@@ -294,16 +297,24 @@ func TestManagedFileDeleteChecksLegacyDigestAgainstWrittenBytes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	legacy := created.Properties.Delete("writtenDigest").Set("digest", property.New(digestOf([]byte(content))))
+	old := created.Properties.Delete("writtenDigest").Set("digest", property.New(digestOf([]byte(content))))
+	before := onMachine(t, d, "stat -c %y "+path)
+	migrated, err := s.Update(p.UpdateRequest{ID: path, Urn: fileURN, State: old, OldInputs: inputs, Inputs: inputs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after := onMachine(t, d, "stat -c %y "+path); after != before {
+		t.Fatalf("the one-time update rewrote the file: %s, then %s", before, after)
+	}
 	onMachine(t, d, "printf '%s' 'A=$B' | sudo tee "+path+" >/dev/null")
-	if err := s.Delete(p.DeleteRequest{ID: path, Urn: fileURN, Properties: legacy, OldInputs: inputs}); err != nil {
+	if err := s.Delete(p.DeleteRequest{ID: path, Urn: fileURN, Properties: migrated.Properties, OldInputs: inputs}); err != nil {
 		t.Fatal(err)
 	}
 	if got := onMachine(t, d, "cat "+path); got != content {
 		t.Fatalf("delete changed the edited file: %q", got)
 	}
 	onMachine(t, d, "printf '%s\\n' 'A=$B' | sudo tee "+path+" >/dev/null")
-	if err := s.Delete(p.DeleteRequest{ID: path, Urn: fileURN, Properties: legacy, OldInputs: inputs}); err != nil {
+	if err := s.Delete(p.DeleteRequest{ID: path, Urn: fileURN, Properties: migrated.Properties, OldInputs: inputs}); err != nil {
 		t.Fatal(err)
 	}
 	onMachine(t, d, "test ! -e "+path)

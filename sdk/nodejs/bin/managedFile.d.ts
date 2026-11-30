@@ -18,15 +18,11 @@ export declare class ManagedFile extends pulumi.CustomResource {
      */
     static isInstance(obj: any): obj is ManagedFile;
     /**
-     * SHA-256 in hex of the declared content after a write or the observed content after a read.
+     * SHA-256 in hex of the file's bytes: those written, or those observed by a read.
      */
     readonly digest: pulumi.Output<string>;
     readonly group: pulumi.Output<string>;
     readonly mode: pulumi.Output<string>;
-    /**
-     * Whether refresh observed a file without a final newline.
-     */
-    readonly observedWithoutFinalNewline: pulumi.Output<boolean | undefined>;
     readonly owner: pulumi.Output<string>;
     readonly path: pulumi.Output<string>;
     readonly reloadSystemd: pulumi.Output<boolean | undefined>;
