@@ -45,8 +45,6 @@ type ManagedFileState struct {
 	ReloadSystemd *bool   `pulumi:"reloadSystemd,optional"`
 	Digest        string  `pulumi:"digest"`
 	WrittenDigest *string `pulumi:"writtenDigest,optional"`
-	// A digest observed without a final newline can look like a legacy digest of declared content.
-	ObservedWithoutFinalNewline *bool `pulumi:"observedWithoutFinalNewline,optional"`
 }
 
 func (f *ManagedFileArgs) Annotate(a infer.Annotator) {
@@ -63,9 +61,8 @@ func (f *ManagedFileArgs) Annotate(a infer.Annotator) {
 }
 
 func (f *ManagedFileState) Annotate(a infer.Annotator) {
-	a.Describe(&f.Digest, "SHA-256 in hex of the declared content after a write or the observed content after a read.")
+	a.Describe(&f.Digest, "SHA-256 in hex of the file's bytes: those written, or those observed by a read.")
 	a.Describe(&f.WrittenDigest, "SHA-256 of the bytes last written by the provider, used to guard deletion.")
-	a.Describe(&f.ObservedWithoutFinalNewline, "Whether refresh observed a file without a final newline.")
 }
 
 func (f *ManagedFile) Annotate(a infer.Annotator) {
@@ -236,6 +233,8 @@ func removeWrittenFile(ctx context.Context, m *machine, path string, digest *str
 	return false, nil
 }
 
+// state is the file as written. Its digest hashes the bytes that land on disk (fileBody), so a
+// write and a later read of the same file record the same digest.
 func (w wantedFile) state() ManagedFileState {
 	return ManagedFileState{Path: w.path, Mode: w.mode, Owner: w.owner, Group: w.group,
 		ReloadSystemd: &w.reloadSystemd, Digest: digestOf([]byte(fileBody(w.content)))}
@@ -279,15 +278,6 @@ func (ManagedFile) Read(ctx context.Context, req infer.ReadRequest[ManagedFileAr
 	}
 	state.Path, state.Mode, state.Owner, state.Group = req.ID, actual.Mode, actual.Owner, actual.Group
 	state.Digest = digestOf([]byte(actual.Content))
-	state.ObservedWithoutFinalNewline = nil
-	if !strings.HasSuffix(actual.Content, "\n") {
-		observed := true
-		state.ObservedWithoutFinalNewline = &observed
-	}
-	if req.Inputs.Path == req.ID && actual.Content == fileBody(req.Inputs.Content) &&
-		req.State.Digest == digestOf([]byte(req.Inputs.Content)) && !deref(req.State.ObservedWithoutFinalNewline) {
-		state.Digest = req.State.Digest
-	}
 	inputs := req.Inputs
 	if inputs.Path == "" {
 		// The content is left out: an import cannot know whether the program marks it secret, and
@@ -301,6 +291,11 @@ func (ManagedFile) Read(ctx context.Context, req infer.ReadRequest[ManagedFileAr
 // Update rewrites the file, unless the machine already has it exactly as wanted. Rewriting
 // identical content is not harmless: it moves the mtime, and with reloadSystemd reloads the daemon
 // for no reason.
+//
+// State written before the digest hashed the written bytes hashes the declared content instead, so
+// a declaration without a final newline diffs once. The file on disk already matches, so that
+// update only records the digest, and the WrittenDigest the deletion guard needs (#131): the bytes
+// are exactly what the provider writes for this declaration.
 func (ManagedFile) Update(ctx context.Context, req infer.UpdateRequest[ManagedFileArgs, ManagedFileState]) (infer.UpdateResponse[ManagedFileState], error) {
 	w := wantedOf(req.Inputs)
 	w.path = req.ID
@@ -320,15 +315,10 @@ func (ManagedFile) Update(ctx context.Context, req infer.UpdateRequest[ManagedFi
 	state := w.state()
 	state.WrittenDigest = req.State.WrittenDigest
 	if same {
-		previousContent := w.content
-		if raw, ok := infer.GetRawRequest[p.UpdateRequest](ctx); ok {
-			if old := raw.OldInputs.Get("content"); old.IsString() {
-				previousContent = old.AsString()
-			}
-		}
-		if previousContent != fileBody(previousContent) && req.State.Digest == digestOf([]byte(previousContent)) &&
-			!deref(req.State.ObservedWithoutFinalNewline) {
-			state.Digest = digestOf([]byte(w.content))
+		// An import (no reloadSystemd yet) is not the provider's write, and stays unguarded.
+		if state.WrittenDigest == nil && req.State.ReloadSystemd != nil {
+			digest := state.Digest
+			state.WrittenDigest = &digest
 		}
 	} else {
 		if err := writeManagedFile(ctx, m, w); err != nil {
@@ -342,12 +332,11 @@ func (ManagedFile) Update(ctx context.Context, req infer.UpdateRequest[ManagedFi
 
 // Diff is spelled out so the reason for a replacement is legible: a file at a new path is a new
 // file (created before the old one is removed), while editing one in place is not.
-func (ManagedFile) Diff(ctx context.Context, req infer.DiffRequest[ManagedFileArgs, ManagedFileState]) (p.DiffResponse, error) {
+func (ManagedFile) Diff(_ context.Context, req infer.DiffRequest[ManagedFileArgs, ManagedFileState]) (p.DiffResponse, error) {
 	w := wantedOf(req.Inputs)
 	old := req.State
 	diff := map[string]p.PropertyDiff{}
-	normalized := fileBody(w.content)
-	if old.Digest != digestOf([]byte(normalized)) && !matchesLegacyManagedFile(ctx, old, w.content, normalized) {
+	if old.Digest != w.state().Digest {
 		diff["content"] = p.PropertyDiff{Kind: p.Update}
 	}
 	if old.Mode != w.mode {
@@ -368,20 +357,6 @@ func (ManagedFile) Diff(ctx context.Context, req infer.DiffRequest[ManagedFileAr
 	return p.DiffResponse{HasChanges: len(diff) > 0, DetailedDiff: diff, DeleteBeforeReplace: false}, nil
 }
 
-// Prefer the old declaration when available. That lets a legacy digest accept adding an
-// explicit final newline and keeps a real change that removes an extra newline visible.
-func matchesLegacyManagedFile(ctx context.Context, state ManagedFileState, content, normalized string) bool {
-	if deref(state.ObservedWithoutFinalNewline) {
-		return false
-	}
-	if raw, ok := infer.GetRawRequest[p.DiffRequest](ctx); ok {
-		if old := raw.OldInputs.Get("content"); old.IsString() {
-			content = old.AsString()
-		}
-	}
-	return fileBody(content) == normalized && state.Digest == digestOf([]byte(content))
-}
-
 // Delete removes the file: the file is the whole of this resource, and nothing else at or under
 // its path is touched.
 func (ManagedFile) Delete(ctx context.Context, req infer.DeleteRequest[ManagedFileState]) (infer.DeleteResponse, error) {
@@ -389,37 +364,6 @@ func (ManagedFile) Delete(ctx context.Context, req infer.DeleteRequest[ManagedFi
 	if err != nil {
 		return infer.DeleteResponse{}, err
 	}
-	_, err = removeWrittenFile(ctx, m, req.ID, managedFileDeleteDigest(ctx, req))
+	_, err = removeWrittenFile(ctx, m, req.ID, req.State.WrittenDigest)
 	return infer.DeleteResponse{}, err
-}
-
-func managedFileDeleteDigest(ctx context.Context, req infer.DeleteRequest[ManagedFileState]) *string {
-	state := req.State
-	expected := state.WrittenDigest
-	raw, ok := infer.GetRawRequest[p.DeleteRequest](ctx)
-	if !ok {
-		return expected
-	}
-	oldPath, oldContent := raw.OldInputs.Get("path"), raw.OldInputs.Get("content")
-	if !oldPath.IsString() || oldPath.AsString() != req.ID || !oldContent.IsString() {
-		return expected
-	}
-	declared := oldContent.AsString()
-	body := fileBody(declared)
-	if declared == body {
-		return expected
-	}
-	legacy := state.Digest
-	if expected != nil {
-		legacy = *expected
-	} else if state.ReloadSystemd == nil || deref(state.ObservedWithoutFinalNewline) {
-		// An import or a digest known to have come from disk supplies no evidence of a write.
-		return nil
-	}
-	if legacy != digestOf([]byte(declared)) {
-		return expected
-	}
-	// The legacy digest hashes the declaration. The deletion guard checks the bytes written.
-	digest := digestOf([]byte(body))
-	return &digest
 }
