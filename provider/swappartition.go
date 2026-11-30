@@ -364,9 +364,11 @@ func settleSwapPart(ctx context.Context, m *machine, a SwapPartitionArgs, mayCre
 	unitPath, unit := swapPartUnitPath(a.Name), shellQuote(wanted.Unit)
 	content := swappart.Unit(a.Name, a.Priority, a.Discard)
 	var steps []string
+	var unitFile []byte // fed to the first step, the one that writes the unit
 	switch {
 	case wanted.Persistent && (obs.detail.unitFile == nil || *obs.detail.unitFile != content):
-		steps = append(steps, heredoc(unitPath, content, "chmod 0644 "+shellQuote(unitPath), "systemctl daemon-reload", "systemctl enable "+unit+" 2>&1"))
+		steps = append(steps, writeFromStdin(shellQuote(unitPath), "chmod 0644 "+shellQuote(unitPath), "systemctl daemon-reload", "systemctl enable "+unit+" 2>&1"))
+		unitFile = []byte(fileBody(content))
 	case wanted.Persistent:
 		steps = append(steps, "systemctl is-enabled --quiet "+unit+" || systemctl enable "+unit+" 2>&1")
 	case obs.detail.unitFile != nil:
@@ -391,8 +393,12 @@ func settleSwapPart(ctx context.Context, m *machine, a SwapPartitionArgs, mayCre
 			steps = append(steps, "swapoff "+shellQuote(node)+" && "+on)
 		}
 	}
-	for _, step := range steps {
-		if _, err := m.must(ctx, m.escalate(step)); err != nil {
+	for i, step := range steps {
+		var data []byte
+		if i == 0 {
+			data = unitFile
+		}
+		if _, err := m.apply(ctx, step, data); err != nil {
 			return wanted, err
 		}
 	}

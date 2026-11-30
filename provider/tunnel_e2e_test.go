@@ -73,7 +73,10 @@ func (f *fakeTunnelMachine) runner(unit string, wanted resolvedTunnel) *remotete
 		}
 		return remotetest.Reply{Stdout: f.file + tunnelFileMarker + "\nActiveState=" + state + "\nNRestarts=" + string(rune('0'+f.restarts)) + "\nMainPID=42\n" + tunnelCmdMarker + "\n" + cmdline}
 	}, 0)
-	r.When(func(c string) bool { return c == asRoot(writeCommand(unit, path, file)) }, func(string) remotetest.Reply {
+	r.WhenInput(func(c string) bool { return c == asRoot(writeCommand(unit, path)) }, func(_, stdin string) remotetest.Reply {
+		if stdin != fileBody(file) {
+			return remotetest.Reply{Code: 99, Stderr: "unexpected unit on stdin"}
+		}
 		f.file, f.installed = file, true
 		return remotetest.Reply{}
 	}, 0)
@@ -221,8 +224,8 @@ func TestSshTunnelRefusals(t *testing.T) {
 		return remotetest.Reply{}
 	}, 0)
 	inner := f.runner(wanted.Unit, wanted)
-	fake.When(func(string) bool { return true }, func(c string) remotetest.Reply {
-		out, errb, code, _ := inner.Run(t.Context(), c, nil)
+	fake.WhenInput(func(string) bool { return true }, func(c, stdin string) remotetest.Reply {
+		out, errb, code, _ := inner.Run(t.Context(), c, []byte(stdin))
 		return remotetest.Reply{Stdout: string(out), Stderr: string(errb), Code: code}
 	}, 0)
 	_, err := configured(t, fake).Create(p.CreateRequest{Urn: tunnelURN, Properties: tunnelInputs(testTunnel.Forwards...)})

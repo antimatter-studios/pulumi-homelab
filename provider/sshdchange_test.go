@@ -422,7 +422,7 @@ func TestSshdChangeCommand(t *testing.T) {
 	install := sshdChangeCommand("/etc/ssh/sshd_config.d/90-x.conf", "/etc/ssh/sshd_config.d", "/etc/ssh/sshd_config", "chris", &content)
 	order := []string{
 		"target='/etc/ssh/sshd_config.d/90-x.conf'; dir='/etc/ssh/sshd_config.d'; config='/etc/ssh/sshd_config'; mode=install",
-		"cat > \"$work/candidate\" <<'PULUMI_EOF'\n# header\nX11Forwarding no\nPULUMI_EOF\n",
+		"cat > \"$work/candidate\"\n",
 		`cp -a "$r/." "$mirror$r/"`,
 		`out=$(sshd -t -f "$mirror$config" 2>&1) || refuse`,
 		"\ncheck_deploy_login\n",
@@ -440,13 +440,13 @@ func TestSshdChangeCommand(t *testing.T) {
 		}
 		at += i + len(step)
 	}
-	for _, banned := range []string{"systemctl restart", "|| true"} {
+	for _, banned := range []string{"systemctl restart", "|| true", "X11Forwarding"} {
 		if strings.Contains(install, banned) {
 			t.Errorf("script contains %q", banned)
 		}
 	}
 	remove := sshdChangeCommand("/etc/ssh/sshd_config.d/90-x.conf", "/etc/ssh/sshd_config.d", "/etc/ssh/sshd_config", "chris", nil)
-	if !strings.Contains(remove, "mode=remove") || strings.Contains(remove, "PULUMI_EOF") {
+	if !strings.Contains(remove, "mode=remove") || strings.Contains(remove, "cat > ") {
 		t.Errorf("remove script:\n%s", remove)
 	}
 }

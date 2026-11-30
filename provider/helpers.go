@@ -37,25 +37,16 @@ func guardedDelete(ctx context.Context, m *machine, path, command string) error 
 	}
 }
 
-// heredoc is src/ssh.ts heredoc: write content to a literal path through a quoted here-document.
-func heredoc(path, content string, after ...string) string {
-	return heredocInto(shellQuote(path), content, after...)
-}
-
-// heredocInto is src/ssh.ts heredocInto: the same, for a destination that is a shell expression.
-// Anything that must run after the write is chained on the command line, before the body, because
-// the terminator has to stand alone on its line.
-func heredocInto(target, content string, after ...string) string {
-	const edge = "PULUMI_EOF"
-	body := content
-	if !strings.HasSuffix(body, "\n") {
-		body += "\n"
-	}
+// writeFromStdin is the command that writes the bytes on its stdin to target, a shell expression,
+// then runs after, chained with &&. The bytes travel on the session's stdin (see machine.feed), never
+// in the command line, so no content can reach the argument size limit or be read as shell.
+// Give it fileBody(content), which keeps the trailing newline the old here-documents wrote.
+func writeFromStdin(target string, after ...string) string {
 	chain := ""
 	if len(after) > 0 {
 		chain = " && " + strings.Join(after, " && ")
 	}
-	return "cat > " + target + " <<'" + edge + "'" + chain + "\n" + body + edge + "\n"
+	return "cat > " + target + chain
 }
 
 var lastSegment = regexp.MustCompile(`/[^/]*$`)

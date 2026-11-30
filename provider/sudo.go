@@ -160,11 +160,11 @@ func readSudoRule(ctx context.Context, m *machine, file, directory string) (*Sud
 	return &SudoRuleState{File: file, Directory: directory, Content: content, Mode: mode.NormaliseMode(words[0]), Owner: words[1]}, nil
 }
 
-// sudoApplyCommand writes the file only once visudo agrees it is a sudoers file.
-func sudoApplyCommand(file, content, directory string) string {
+// sudoApplyCommand writes the file fed on stdin only once visudo agrees it is a sudoers file.
+func sudoApplyCommand(file, directory string) string {
 	path := sudoersPath(file, directory)
 	return "umask 077 && staging=$(mktemp) && " +
-		heredocInto(`"$staging"`, content) + "\n" +
+		writeFromStdin(`"$staging"`) + "\n" +
 		`visudo -cqf "$staging" || { rm -f "$staging"; echo "sudoers content did not parse" >&2; exit 1; }; ` +
 		"install -m " + sudoersMode + ` -o root -g root "$staging" ` + shellQuote(path) + ` && rm -f "$staging"`
 }
@@ -217,7 +217,7 @@ func (SudoRule) Create(ctx context.Context, req infer.CreateRequest[SudoRuleArgs
 	if err != nil {
 		return infer.CreateResponse[SudoRuleState]{}, err
 	}
-	if _, err := m.must(ctx, m.escalate(sudoApplyCommand(file, content, directory))); err != nil {
+	if _, err := m.feed(ctx, sudoApplyCommand(file, directory), []byte(fileBody(content))); err != nil {
 		return infer.CreateResponse[SudoRuleState]{}, err
 	}
 	return infer.CreateResponse[SudoRuleState]{ID: file, Output: state}, nil
@@ -271,7 +271,7 @@ func (SudoRule) Update(ctx context.Context, req infer.UpdateRequest[SudoRuleArgs
 		return infer.UpdateResponse[SudoRuleState]{}, err
 	}
 	if current == nil || current.Content != content || current.Mode != sudoersMode {
-		if _, err := m.must(ctx, m.escalate(sudoApplyCommand(req.ID, content, directory))); err != nil {
+		if _, err := m.feed(ctx, sudoApplyCommand(req.ID, directory), []byte(fileBody(content))); err != nil {
 			return infer.UpdateResponse[SudoRuleState]{}, err
 		}
 	}

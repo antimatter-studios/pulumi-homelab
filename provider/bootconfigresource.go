@@ -213,7 +213,7 @@ func settleBoot(ctx context.Context, m *machine, a BootConfigArgs) (BootConfigSt
 		return BootConfigState{}, err
 	}
 	if updated := bootconfig.ApplyToSection(current, section, ordered, overlays); updated != current {
-		if _, err := m.must(ctx, m.escalate(heredoc(before.path, updated))); err != nil {
+		if _, err := m.feed(ctx, writeFromStdin(shellQuote(before.path)), []byte(fileBody(updated))); err != nil {
 			return BootConfigState{}, err
 		}
 	}
@@ -365,6 +365,6 @@ func (BootConfig) Delete(ctx context.Context, req infer.DeleteRequest[BootConfig
 		settings = append(settings, bootconfig.Setting{Key: k, Value: req.State.Settings[k]})
 	}
 	without := bootconfig.RemoveFromBootSection(current, req.State.Section, settings, req.State.Overlays)
-	_, err = m.must(ctx, m.escalate(heredoc(path, without)))
+	_, err = m.feed(ctx, writeFromStdin(shellQuote(path)), []byte(fileBody(without)))
 	return infer.DeleteResponse{}, err
 }

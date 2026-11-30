@@ -90,7 +90,7 @@ func applyCmdline(ctx context.Context, m *machine, a KernelCmdlineArgs) (KernelC
 	}
 	line := cmdline.Merge(found.cmdline, a.Flags)
 	if line != found.cmdline {
-		if _, err := m.must(ctx, m.escalate(heredoc(found.path, line))); err != nil {
+		if _, err := m.feed(ctx, writeFromStdin(shellQuote(found.path)), []byte(fileBody(line))); err != nil {
 			return KernelCmdlineState{}, err
 		}
 	}

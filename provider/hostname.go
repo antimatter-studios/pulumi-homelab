@@ -101,19 +101,22 @@ func readHostname(ctx context.Context, m *machine, hostsPath string) (hostnameRe
 	return hostnameRead{HostnameOutput: found, hostsLine: line}, nil
 }
 
-// hostnameSettleCommand renames and rewrites the hosts file as needed, or "" for nothing to do.
-func hostnameSettleCommand(name, hostsPath, current, updated string, renaming bool) string {
+// hostnameSettleCommand renames and rewrites the hosts file as needed, or "" for nothing to do, and
+// the hosts file to feed it when it rewrites one (nil otherwise).
+func hostnameSettleCommand(name, hostsPath, current, updated string, renaming bool) (string, []byte) {
 	var steps []string
+	var hostsFile []byte
 	if renaming {
 		steps = append(steps, "hostnamectl set-hostname "+shellQuote(name))
 	}
 	if updated != current {
-		steps = append(steps, heredoc(hostsPath, updated))
+		steps = append(steps, writeFromStdin(shellQuote(hostsPath)))
+		hostsFile = []byte(fileBody(updated))
 	}
 	if len(steps) == 0 {
-		return ""
+		return "", nil
 	}
-	return rejectDanglingHostsLink(hostsPath) + " && " + strings.Join(steps, " && ")
+	return rejectDanglingHostsLink(hostsPath) + " && " + strings.Join(steps, " && "), hostsFile
 }
 
 func settleHostname(ctx context.Context, m *machine, a HostnameArgs) (HostnameState, error) {
@@ -129,8 +132,8 @@ func settleHostname(ctx context.Context, m *machine, a HostnameArgs) (HostnameSt
 	renaming := before.Static != a.Name
 	current := before.HostsFile
 	updated := hosts.SetHostsName(current, a.Name, domain)
-	if command := hostnameSettleCommand(a.Name, hostsPath, current, updated, renaming); command != "" {
-		if _, err := m.must(ctx, m.escalate(command)); err != nil {
+	if command, hostsFile := hostnameSettleCommand(a.Name, hostsPath, current, updated, renaming); command != "" {
+		if _, err := m.apply(ctx, command, hostsFile); err != nil {
 			return HostnameState{}, err
 		}
 		if renaming && restartAvahi {

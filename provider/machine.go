@@ -78,21 +78,51 @@ func (m *machine) runWithSecretInput(ctx context.Context, command string, stdin 
 // password on the stream, in a private temporary file of the login user, which the escalated
 // command then reads and removes.
 func (m *machine) feed(ctx context.Context, command string, data []byte) (string, error) {
+	r, ranCommand, err := m.feedRun(ctx, command, data)
+	if err != nil {
+		return "", err
+	}
+	return m.check(ranCommand, r)
+}
+
+// feedAsk is feed that hands back what happened, a non-zero exit included, for commands whose exit
+// codes carry meaning.
+func (m *machine) feedAsk(ctx context.Context, command string, data []byte) (ran, error) {
+	r, _, err := m.feedRun(ctx, command, data)
+	return r, err
+}
+
+// feedRun is feedAsk that also names the command it ran on the machine, for error messages.
+func (m *machine) feedRun(ctx context.Context, command string, data []byte) (ran, string, error) {
 	if m.cfg.Escalation != "sudo-password" {
-		return m.run(ctx, m.escalate(command), data)
+		escalated := m.escalate(command)
+		out, errb, code, err := m.runner.Run(ctx, escalated, data)
+		if err != nil {
+			return ran{}, escalated, err
+		}
+		return ran{code: code, out: string(out), err: string(errb)}, escalated, nil
 	}
 	const stage = `umask 077 && t=$(mktemp) && cat > "$t" && printf %s "$t"`
 	staged, err := m.run(ctx, stage, data)
 	if err != nil {
-		return "", err
+		return ran{}, stage, err
 	}
 	escalated := m.escalate(fmt.Sprintf(`t=%s; trap 'rm -f -- "$t"' EXIT; (%s) < "$t"`, shellQuote(staged), command))
-	out, err := m.must(ctx, escalated)
-	if err != nil {
-		// the escalated command did not get as far as its trap: take the staged copy back
+	r, err := m.ask(ctx, escalated)
+	if err != nil || r.code != 0 {
+		// the escalated command may not have got as far as its trap: take the staged copy back
 		_, _, _, _ = m.runner.Run(ctx, "rm -f -- "+shellQuote(staged), nil)
 	}
-	return out, err
+	return r, escalated, err
+}
+
+// apply runs a command as root and fails on a non-zero exit, feeding it data when there is any. The
+// command is given unescalated. A nil data means the command reads nothing.
+func (m *machine) apply(ctx context.Context, command string, data []byte) (string, error) {
+	if data == nil {
+		return m.must(ctx, m.escalate(command))
+	}
+	return m.feed(ctx, command, data)
 }
 
 // run runs a command with exactly the given stdin, no password added, and fails on a non-zero exit.

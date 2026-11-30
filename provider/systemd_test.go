@@ -29,8 +29,8 @@ func TestActsNeeded(t *testing.T) {
 	if !actsNeeded(with(func(s *SystemdUnitState) { s.Mode = "0600" }), running).rewrite {
 		t.Error("rewrites when only the mode differs")
 	}
-	if got := unitApplyCommand(running, &running); got != "" {
-		t.Errorf("an update that changes nothing sends nothing: %q", got)
+	if got, data := unitApplyCommand(running, &running); got != "" || data != nil {
+		t.Errorf("an update that changes nothing sends nothing: %q %q", got, data)
 	}
 }
 

@@ -9,7 +9,9 @@ import (
 )
 
 // sshdChangeCommand is the one root shell script that installs (content non-nil) or removes
-// (content nil) an sshd drop-in without ever leaving sshd unable to take a connection. In order:
+// (content nil) an sshd drop-in without ever leaving sshd unable to take a connection. When
+// installing, the drop-in's bytes arrive on the script's stdin (changeSshd feeds them), never in the
+// script itself. In order:
 //
 //  1. The whole configuration is checked with the change in place before anything live is
 //     touched: the main configuration's directory and the drop-in directory are copied into a
@@ -45,7 +47,7 @@ func sshdChangeCommand(target, directory, config, deployUser string, content *st
 	b.WriteString(sshdChangePrelude)
 	b.WriteString(sshdDeployCheck)
 	if content != nil {
-		b.WriteString(heredocInto(`"$work/candidate"`, *content))
+		b.WriteString(writeFromStdin(`"$work/candidate"`) + "\n")
 		b.WriteString(`[ $? -eq 0 ] || refuse "could not stage the new drop-in"` + "\n")
 	}
 	b.WriteString(sshdChangeMain)
@@ -194,7 +196,14 @@ settle || rollback "sshd is not healthy after the reload: $problem"
 // changeSshd runs sshdChangeCommand as root and turns a failure into an error naming the drop-in
 // and the machine, without quoting the whole script back.
 func changeSshd(ctx context.Context, m *machine, target, directory, config string, content *string) error {
-	asked, err := m.ask(ctx, m.escalate(sshdChangeCommand(target, directory, config, m.cfg.User, content)))
+	command := sshdChangeCommand(target, directory, config, m.cfg.User, content)
+	var asked ran
+	var err error
+	if content != nil {
+		asked, err = m.feedAsk(ctx, command, []byte(fileBody(*content)))
+	} else {
+		asked, err = m.ask(ctx, m.escalate(command))
+	}
 	if err != nil {
 		return err
 	}

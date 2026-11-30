@@ -121,9 +121,10 @@ func readJournald(ctx context.Context, m *machine, file string, settings map[str
 	return &read, nil
 }
 
-func journaldApplyCommand(file, content, directory string) string {
+// journaldApplyCommand installs the drop-in fed on stdin and restarts journald.
+func journaldApplyCommand(file, directory string) string {
 	path := journaldPath(file, directory)
-	return "mkdir -p " + shellQuote(directory) + " && " + heredoc(path, content,
+	return "mkdir -p " + shellQuote(directory) + " && " + writeFromStdin(shellQuote(path),
 		"chmod 0644 "+shellQuote(path), "systemctl restart systemd-journald")
 }
 
@@ -136,7 +137,7 @@ func settleJournald(ctx context.Context, m *machine, file string, a JournaldArgs
 	}
 	// an update that changes nothing restarts nothing
 	if before == nil || before.Content != content {
-		if _, err := m.must(ctx, m.escalate(journaldApplyCommand(file, content, directory))); err != nil {
+		if _, err := m.feed(ctx, journaldApplyCommand(file, directory), []byte(fileBody(content))); err != nil {
 			return JournaldState{}, err
 		}
 	}

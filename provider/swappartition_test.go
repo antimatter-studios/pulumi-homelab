@@ -54,7 +54,7 @@ const nvme0Swap = "/dev/nvme0n1p3 partition 34359734272 0 10\n"
 
 func (s *swapMachine) runner() *remotetest.Runner {
 	fake := remotetest.New()
-	fake.When(func(c string) bool { return true }, func(c string) remotetest.Reply {
+	fake.WhenInput(func(c string) bool { return true }, func(c, stdin string) remotetest.Reply {
 		switch {
 		case strings.Contains(c, "sgdisk -n"), strings.Contains(c, "sgdisk -d"), strings.Contains(c, "wipefs"), strings.Contains(c, "partx -d"):
 			return remotetest.Reply{}
@@ -66,8 +66,7 @@ func (s *swapMachine) runner() *remotetest.Runner {
 		case strings.Contains(c, "blkid -p -o export"):
 			return remotetest.Reply{Stdout: s.detail()}
 		case strings.Contains(c, "cat > "):
-			body := c[strings.Index(c, "PULUMI_EOF")+len("PULUMI_EOF"):]
-			body = body[strings.Index(body, "\n")+1 : strings.LastIndex(body, "PULUMI_EOF")]
+			body := stdin
 			s.unit = &body
 			return remotetest.Reply{}
 		case strings.Contains(c, "systemctl disable --now"):

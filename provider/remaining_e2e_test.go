@@ -51,7 +51,7 @@ func TestFstabEntryImportAndDelete(t *testing.T) {
 	var wrote string
 	text := fstabText
 	fake := remotetest.New()
-	fake.When(contains2("cat > "), func(c string) remotetest.Reply { wrote = c; return remotetest.Reply{} }, 0)
+	fake.WhenInput(contains2("cat > "), func(_, stdin string) remotetest.Reply { wrote = stdin; return remotetest.Reply{} }, 0)
 	fake.When(contains2("findmnt"), reply(`{"filesystems":[{"target":"/mnt/storage","source":"/dev/sda1","fstype":"btrfs","options":"rw"}]}`, 0), 0)
 	fake.When(contains2("/etc/fstab"), func(string) remotetest.Reply { return remotetest.Reply{Stdout: text} }, 0)
 	s := configured(t, fake)
@@ -114,7 +114,7 @@ func TestBootConfigImportAndDelete(t *testing.T) {
 	text := "dtparam=audio=on\n\n[pi5]\n# fast\narm_freq=2400\ndtoverlay=dwc2,dr_mode=host\n"
 	var wrote string
 	fake := remotetest.New()
-	fake.When(contains2("cat > "), func(c string) remotetest.Reply { wrote = c; return remotetest.Reply{} }, 0)
+	fake.WhenInput(contains2("cat > "), func(_, stdin string) remotetest.Reply { wrote = stdin; return remotetest.Reply{} }, 0)
 	fake.When(contains2("exit 9; }"), func(string) remotetest.Reply { return remotetest.Reply{Stdout: "/boot/firmware/config.txt\n" + text} }, 0)
 	fake.When(contains2("vcgencmd"), reply("arm_freq=2400\n", 0), 0)
 	fake.When(contains2("cat '\\''/boot/firmware/config.txt'\\''"), func(string) remotetest.Reply { return remotetest.Reply{Stdout: text} }, 0)
