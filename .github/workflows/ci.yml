@@ -13,7 +13,7 @@ concurrency:
 jobs:
   test:
     # The handwritten Node.js SDK helpers in sdk/nodejs/components, and the state measuring script.
-    runs-on: ryzen-linux-x64
+    runs-on: homelab-linux-x64
     steps:
       - uses: actions/checkout@v4
 
@@ -37,13 +37,13 @@ jobs:
       - name: Check Node component golden fixture
         run: node scripts/gen-components-golden.mjs --check
 
-  # test, go and the CI gate run on the homelab's own ARC runners (ryzen-linux-x64). On a public
+  # test, go and the CI gate run on the homelab's own ARC runners (homelab-linux-x64). On a public
   # repository that is safe only while fork pull requests need approval before they run: the
   # organisation and repository setting must stay "all_external_contributors".
   go:
     # The Go provider plugin. It lives in its own module under provider/, so everything here runs
     # from there.
-    runs-on: ryzen-linux-x64
+    runs-on: homelab-linux-x64
     defaults:
       run:
         working-directory: provider
@@ -124,7 +124,7 @@ jobs:
     # Whether the integration suites have anything to check: on main always, on a pull request only
     # when it changes the provider module (its go.mod included). Two pull requests that changed
     # provider behaviour broke main's integration run after merging, so they now wait for it.
-    runs-on: ryzen-linux-x64
+    runs-on: homelab-linux-x64
     outputs:
       provider: ${{ steps.diff.outputs.provider }}
     steps:
@@ -170,7 +170,7 @@ jobs:
     name: CI
     needs: [test, go, changes, integration]
     if: always()
-    runs-on: ryzen-linux-x64
+    runs-on: homelab-linux-x64
     steps:
       - name: Result
         run: |
