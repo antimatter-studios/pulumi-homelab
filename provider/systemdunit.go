@@ -117,11 +117,12 @@ func actsNeeded(current *SystemdUnitState, wanted SystemdUnitState) unitActs {
 	return unitActs{rewrite, relabel, bounce}
 }
 
-// unitApplyCommand is the one command for the acts needed, or "" when there are none.
-func unitApplyCommand(s SystemdUnitState, current *SystemdUnitState) string {
+// unitApplyCommand is the one command for the acts needed, or "" when there are none, and the unit
+// file to feed it when it rewrites the unit (nil otherwise).
+func unitApplyCommand(s SystemdUnitState, current *SystemdUnitState) (string, []byte) {
 	acts := actsNeeded(current, s)
 	if !acts.rewrite && !acts.relabel && !acts.bounce {
-		return ""
+		return "", nil
 	}
 	file, unit := unitPath(s.Name, s.Directory), shellQuote(s.Name)
 	var steps []string
@@ -143,9 +144,9 @@ func unitApplyCommand(s SystemdUnitState, current *SystemdUnitState) string {
 		steps = append(steps, "systemctl "+verb+" "+unit)
 	}
 	if acts.rewrite {
-		return heredoc(file, s.Unit, steps...)
+		return writeFromStdin(shellQuote(file), steps...), []byte(fileBody(s.Unit))
 	}
-	return strings.Join(steps, " && ")
+	return strings.Join(steps, " && "), nil
 }
 
 // staticRefusal: a static unit has no [Install] section and cannot be enabled.
@@ -175,8 +176,8 @@ func settleUnit(ctx context.Context, m *machine, wanted SystemdUnitState) (Syste
 	if err != nil {
 		return wanted, err
 	}
-	if command := unitApplyCommand(wanted, current); command != "" {
-		if _, err := m.must(ctx, m.escalate(command)); err != nil {
+	if command, unitFile := unitApplyCommand(wanted, current); command != "" {
+		if _, err := m.apply(ctx, command, unitFile); err != nil {
 			return wanted, err
 		}
 	}
@@ -319,7 +320,7 @@ func (SystemdUnit) Delete(ctx context.Context, req infer.DeleteRequest[SystemdUn
 	content := req.State.Unit
 	if raw, ok := infer.GetRawRequest[p.DeleteRequest](ctx); ok && raw.OldInputs.Get("unit").IsString() {
 		expected := raw.OldInputs.Get("unit").AsString()
-		// heredoc adds a final newline to the supplied unit text.
+		// the write adds a final newline to the supplied unit text (fileBody).
 		if content != expected && content != expected+"\n" && content+"\n" != expected {
 			content = ""
 		}

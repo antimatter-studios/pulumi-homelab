@@ -134,7 +134,7 @@ func settleFstab(ctx context.Context, m *machine, wanted FstabEntryState) (Fstab
 		return wanted, err
 	}
 	if updated := fstab.Upsert(current, wanted.Target, line); updated != current {
-		if _, err := m.must(ctx, m.escalate(heredoc(wanted.File, updated))); err != nil {
+		if _, err := m.feed(ctx, writeFromStdin(shellQuote(wanted.File)), []byte(fileBody(updated))); err != nil {
 			return wanted, err
 		}
 	}
@@ -255,6 +255,6 @@ func (FstabEntry) Delete(ctx context.Context, req infer.DeleteRequest[FstabEntry
 	if err != nil {
 		return infer.DeleteResponse{}, err
 	}
-	_, err = m.must(ctx, m.escalate(heredoc(file, fstab.Remove(current, req.ID))))
+	_, err = m.feed(ctx, writeFromStdin(shellQuote(file)), []byte(fileBody(fstab.Remove(current, req.ID))))
 	return infer.DeleteResponse{}, err
 }

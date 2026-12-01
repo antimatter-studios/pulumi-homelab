@@ -26,8 +26,10 @@ type Reply struct {
 type Step struct {
 	Match func(command string) bool
 	Reply func(command string) Reply
-	Times int
-	used  int
+	// ReplyInput, when set, answers instead of Reply and also sees the command's stdin.
+	ReplyInput func(command, stdin string) Reply
+	Times      int
+	used       int
 }
 
 // Runner is a scripted remote.Runner. Steps are tried in order; the first whose Match accepts the
@@ -60,6 +62,14 @@ func (r *Runner) When(match func(string) bool, reply func(string) Reply, times i
 	return r
 }
 
+// WhenInput adds a general step whose reply also sees the command's stdin.
+func (r *Runner) WhenInput(match func(string) bool, reply func(command, stdin string) Reply, times int) *Runner {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.steps = append(r.steps, &Step{Match: match, ReplyInput: reply, Times: times})
+	return r
+}
+
 // Run implements remote.Runner.
 func (r *Runner) Run(_ context.Context, command string, stdin []byte) ([]byte, []byte, int, error) {
 	r.mu.Lock()
@@ -73,7 +83,12 @@ func (r *Runner) Run(_ context.Context, command string, stdin []byte) ([]byte, [
 			continue
 		}
 		s.used++
-		rep := s.Reply(command)
+		var rep Reply
+		if s.ReplyInput != nil {
+			rep = s.ReplyInput(command, string(stdin))
+		} else {
+			rep = s.Reply(command)
+		}
 		return []byte(rep.Stdout), []byte(rep.Stderr), rep.Code, rep.Err
 	}
 	return nil, nil, 0, fmt.Errorf("remotetest: unscripted command %q", command)

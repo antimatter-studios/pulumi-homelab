@@ -78,11 +78,11 @@ func narrowTo(effective samba.Settings, keys []string) samba.Settings {
 	return kept
 }
 
-// sambaApplyCommand stages the new file, refuses one testparm cannot parse, installs it and asks
-// samba to reload.
-func sambaApplyCommand(updated, config string) string {
+// sambaApplyCommand stages the new file fed on stdin, refuses one testparm cannot parse, installs it
+// and asks samba to reload.
+func sambaApplyCommand(config string) string {
 	return `staging=$(mktemp) && trap 'rm -f "$staging"' EXIT && ` +
-		heredocInto(`"$staging"`, updated,
+		writeFromStdin(`"$staging"`,
 			`{ testparm -s "$staging" >/dev/null 2>&1 || { echo "the resulting smb.conf does not parse" >&2; exit 1; }; }`,
 			`install -m 0644 -o root -g root "$staging" `+shellQuote(config),
 			// There may be no running Samba process to notify.
@@ -94,7 +94,7 @@ func catConf(ctx context.Context, m *machine, config string) (string, error) {
 }
 
 func applyConf(ctx context.Context, m *machine, updated, config string) error {
-	_, err := m.must(ctx, m.escalate(sambaApplyCommand(updated, config)))
+	_, err := m.feed(ctx, sambaApplyCommand(config), []byte(fileBody(updated)))
 	return err
 }
 

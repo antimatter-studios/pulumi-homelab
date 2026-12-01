@@ -51,8 +51,8 @@ func TestSudoersFile(t *testing.T) {
 }
 
 func TestSudoApplyCommandValidatesBeforeInstalling(t *testing.T) {
-	got := sudoApplyCommand("admin", "x\n", "/etc/sudoers.d")
-	want := "umask 077 && staging=$(mktemp) && cat > \"$staging\" <<'PULUMI_EOF'\nx\nPULUMI_EOF\n\n" +
+	got := sudoApplyCommand("admin", "/etc/sudoers.d")
+	want := "umask 077 && staging=$(mktemp) && cat > \"$staging\"\n" +
 		`visudo -cqf "$staging" || { rm -f "$staging"; echo "sudoers content did not parse" >&2; exit 1; }; ` +
 		`install -m 0440 -o root -g root "$staging" '/etc/sudoers.d/admin' && rm -f "$staging"`
 	if got != want {

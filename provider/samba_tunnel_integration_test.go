@@ -17,7 +17,7 @@ func realMachineConfig() remote.Config {
 }
 
 // The container has no samba and no systemd, so the commands those resources call are stood in
-// for by scripts; everything else in the resources' shell (the heredoc staging, testparm gating,
+// for by scripts; everything else in the resources' shell (the staging from stdin, testparm gating,
 // install, the section and line editing through cat) runs for real in Debian 13's dash.
 func shims(t *testing.T, d dockerRunner) {
 	t.Helper()
@@ -96,7 +96,7 @@ func TestSshTunnelUnitFileRealShell(t *testing.T) {
 	path := unitPath(testTunnel.Unit, testTunnel.Directory)
 	file := tunnelUnit(testTunnel)
 	m := &machine{runner: d, cfg: realMachineConfig()}
-	if _, err := m.must(t.Context(), m.escalate(writeCommand(testTunnel.Unit, path, file))); err != nil {
+	if _, err := m.feed(t.Context(), writeCommand(testTunnel.Unit, path), []byte(fileBody(file))); err != nil {
 		t.Fatal(err)
 	}
 	if got := d.sh(t, "cat "+path); got != file {

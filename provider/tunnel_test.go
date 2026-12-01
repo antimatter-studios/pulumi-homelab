@@ -309,25 +309,10 @@ func TestResolveTunnel(t *testing.T) {
 // Ported from src/resources/tunnel.test.ts › installing the unit without installing a broken one.
 func TestWriteCommand(t *testing.T) {
 	file := tunnelUnit(testTunnel)
-	command := writeCommand("autossh-b-22", "/etc/systemd/system/autossh-b-22.service", file)
-	lines := strings.Split(command, "\n")
-	t.Run("never leaves the terminator sharing a line with a command", func(t *testing.T) {
-		alone := false
-		for _, line := range lines {
-			if line == "PULUMI_EOF" {
-				alone = true
-			} else if strings.HasPrefix(line, "PULUMI_EOF") {
-				t.Errorf("shared: %q", line)
-			}
-		}
-		if !alone {
-			t.Fatal("no terminator")
-		}
-	})
-	t.Run("writes the unit body verbatim, with nothing of the command in it", func(t *testing.T) {
-		body := strings.Join(lines[1:len(lines)-2], "\n")
-		if body+"\n" != file || strings.Contains(body, "systemctl") || strings.Contains(body, "install -m") {
-			t.Fatalf("%q", body)
+	command := writeCommand("autossh-b-22", "/etc/systemd/system/autossh-b-22.service")
+	t.Run("is one line that carries none of the unit", func(t *testing.T) {
+		if strings.Contains(command, "\n") || strings.Contains(command, "[Service]") || strings.Contains(command, "ExecStart") {
+			t.Fatalf("%q", command)
 		}
 	})
 	t.Run("stages, verifies, installs, then reloads, in that order", func(t *testing.T) {
@@ -349,10 +334,10 @@ func TestWriteCommand(t *testing.T) {
 	t.Run("groups the verify, since && and || associate left to right", func(t *testing.T) {
 		// Verification is required now, so a plain && chain needs no fallback group.
 		staged := `"$dir"/'autossh-b-22.service'`
-		chain := `cat > ` + staged + ` <<'PULUMI_EOF' && systemd-analyze verify ` + staged +
+		chain := `cat > ` + staged + ` && systemd-analyze verify ` + staged +
 			` && install -m 0644 -o root -g root ` + staged + ` '/etc/systemd/system/autossh-b-22.service' && systemctl daemon-reload`
-		if !strings.HasSuffix(lines[0], chain) || strings.Contains(lines[0], "||") {
-			t.Fatalf("verification must gate installation: %s", lines[0])
+		if !strings.HasSuffix(command, chain) || strings.Contains(command, "||") {
+			t.Fatalf("verification must gate installation: %s", command)
 		}
 	})
 	t.Run("refuses install without systemd-analyze and verifies when available", func(t *testing.T) {
@@ -374,7 +359,7 @@ func TestWriteCommand(t *testing.T) {
 					utilities["systemd-analyze"] = `test "$1" = verify && test -s "$2" && printf '%s' "$2" > ` + verified
 				}
 				m := &machine{runner: shellStepRunner(t, utilities), cfg: remote.Config{Escalation: "sudo"}}
-				_, err := m.must(t.Context(), m.escalate(writeCommand("autossh-b-22", path, file)))
+				_, err := m.feed(t.Context(), writeCommand("autossh-b-22", path), []byte(fileBody(file)))
 				if !available {
 					requireStepError(t, err, "systemd-analyze: not found")
 					if _, err := os.Stat(path); !os.IsNotExist(err) {
@@ -392,18 +377,18 @@ func TestWriteCommand(t *testing.T) {
 			})
 		}
 	})
-	t.Run("does not enable or restart anything, which cannot follow a terminator", func(t *testing.T) {
+	t.Run("does not enable or restart anything", func(t *testing.T) {
 		if strings.Contains(command, "systemctl enable") || strings.Contains(command, "systemctl restart") {
 			t.Fatal(command)
 		}
 	})
 	t.Run("quotes the destination path", func(t *testing.T) {
-		if !strings.Contains(writeCommand("u", "/etc/it's.service", "a\n"), `'/etc/it'\''s.service'`) {
+		if !strings.Contains(writeCommand("u", "/etc/it's.service"), `'/etc/it'\''s.service'`) {
 			t.Fatal("unquoted")
 		}
 	})
 	t.Run("is the same string every time", func(t *testing.T) {
-		if writeCommand("u", "/p", "a\n") != writeCommand("u", "/p", "a\n") {
+		if writeCommand("u", "/p") != writeCommand("u", "/p") {
 			t.Fatal("differs")
 		}
 	})

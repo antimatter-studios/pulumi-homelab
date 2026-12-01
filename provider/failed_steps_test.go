@@ -33,12 +33,13 @@ func shellStepRunner(t *testing.T, utilities map[string]string) *remotetest.Runn
 			t.Fatal(err)
 		}
 	}
-	return remotetest.New().When(func(string) bool { return true }, func(command string) remotetest.Reply {
+	return remotetest.New().WhenInput(func(string) bool { return true }, func(command, stdin string) remotetest.Reply {
 		if strings.HasPrefix(command, "sudo -n sh -c ") {
 			command = unescalate(command)
 		}
 		cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", command)
 		cmd.Env = append(os.Environ(), "PATH="+bin)
+		cmd.Stdin = strings.NewReader(stdin)
 		out, err := cmd.Output()
 		reply := remotetest.Reply{Stdout: string(out)}
 		var exit *exec.ExitError
@@ -208,7 +209,7 @@ func TestTunnelInstallRequiresSystemdAnalyze(t *testing.T) {
 			fake := shellStepRunner(t, utilities)
 			m := &machine{runner: fake, cfg: remote.Config{Escalation: "sudo"}}
 			path := unitPath(testTunnel.Unit, t.TempDir())
-			_, err := m.must(t.Context(), m.escalate(writeCommand(testTunnel.Unit, path, tunnelUnit(testTunnel))))
+			_, err := m.feed(t.Context(), writeCommand(testTunnel.Unit, path), []byte(fileBody(tunnelUnit(testTunnel))))
 			requireStepError(t, err, detail)
 		})
 	}
@@ -269,7 +270,7 @@ func TestAuthorizedKeyWriteFailureSkipsPermissions(t *testing.T) {
 		"chmod": attribute, "chown": attribute,
 	})
 	m := &machine{runner: fake, cfg: remote.Config{Escalation: "sudo"}}
-	_, err := m.must(t.Context(), m.escalate(authorizedWriteCommand(path, "chris", "ssh-ed25519 AAAA test")))
+	_, err := m.feed(t.Context(), authorizedWriteCommand(path, "chris"), []byte(fileBody("ssh-ed25519 AAAA test")))
 	requireStepError(t, err, "(exit 17): key write denied")
 	if _, err := os.Stat(called); !os.IsNotExist(err) {
 		t.Fatalf("file attributes changed after failed write: %v", err)

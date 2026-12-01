@@ -4,12 +4,13 @@ import (
 	"testing"
 )
 
-// Ported from src/ssh.ts heredoc: the chained commands go on the command line, before the body.
-func TestHeredoc(t *testing.T) {
-	if got := heredoc("/a b", "x", "chmod 0644 '/a b'"); got != "cat > '/a b' <<'PULUMI_EOF' && chmod 0644 '/a b'\nx\nPULUMI_EOF\n" {
+// The write reads its bytes from stdin; the chained commands follow it, and no content is in the
+// command at all.
+func TestWriteFromStdin(t *testing.T) {
+	if got := writeFromStdin("'/a b'", "chmod 0644 '/a b'"); got != "cat > '/a b' && chmod 0644 '/a b'" {
 		t.Errorf("%q", got)
 	}
-	if got := heredoc("/a", "x\n"); got != "cat > '/a' <<'PULUMI_EOF'\nx\nPULUMI_EOF\n" {
+	if got := writeFromStdin(`"$staging"`); got != `cat > "$staging"` {
 		t.Errorf("%q", got)
 	}
 }

@@ -339,12 +339,12 @@ func sameForwards(a, b []TunnelForward) bool {
 	return shape(a) == shape(b)
 }
 
-// writeCommand stages the unit in a private directory, verifies it with systemd-analyze,
-// installs it and reloads systemd, with the heredoc terminator alone on its line.
-func writeCommand(unit, path, file string) string {
+// writeCommand stages the unit fed on stdin in a private directory, verifies it with
+// systemd-analyze, installs it and reloads systemd.
+func writeCommand(unit, path string) string {
 	staged := `"$dir"/` + shellQuote(unit+".service")
 	return `dir=$(mktemp -d) && trap 'rm -rf "$dir"' EXIT && ` +
-		heredocInto(staged, file,
+		writeFromStdin(staged,
 			"systemd-analyze verify "+staged,
 			"install -m 0644 -o root -g root "+staged+" "+shellQuote(path),
 			"systemctl daemon-reload")
@@ -444,7 +444,7 @@ func settleTunnel(ctx context.Context, m *machine, args SshTunnelArgs) (SshTunne
 	rewrite := before == nil || before.file != file
 	bounce := rewrite || !before.active || !sameForwards(before.running, wanted.Forwards)
 	if rewrite {
-		wrote, err := m.ask(ctx, m.escalate(writeCommand(wanted.Unit, path, file)))
+		wrote, err := m.feedAsk(ctx, writeCommand(wanted.Unit, path), []byte(fileBody(file)))
 		if err != nil {
 			return SshTunnelState{}, err
 		}

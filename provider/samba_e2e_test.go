@@ -37,7 +37,7 @@ func unescalate(c string) string {
 
 func (f *fakeSamba) runner() *remotetest.Runner {
 	r := remotetest.New()
-	r.When(func(string) bool { return true }, func(c string) remotetest.Reply {
+	r.WhenInput(func(string) bool { return true }, func(c, stdin string) remotetest.Reply {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		cmd := unescalate(c)
@@ -53,12 +53,10 @@ func (f *fakeSamba) runner() *remotetest.Runner {
 		case cmd == testparmCommand(smbConf):
 			return remotetest.Reply{Stdout: f.conf}
 		case strings.HasPrefix(cmd, "staging=$(mktemp)"):
-			_, body, _ := strings.Cut(cmd, "\n")
-			body, _, _ = strings.Cut(body, "PULUMI_EOF\n")
-			if cmd != sambaApplyCommand(body, smbConf) && cmd != sambaApplyCommand(strings.TrimSuffix(body, "\n"), smbConf) {
+			if cmd != sambaApplyCommand(smbConf) {
 				return remotetest.Reply{Code: 99, Stderr: "unexpected apply command"}
 			}
-			f.conf, f.applied = body, f.applied+1
+			f.conf, f.applied = stdin, f.applied+1
 			return remotetest.Reply{}
 		case strings.HasPrefix(cmd, "smbcontrol") || strings.HasPrefix(cmd, "systemctl"):
 			f.reloads = append(f.reloads, cmd)
@@ -342,12 +340,12 @@ func TestSambaShareAndSettingSerializeConfigEdits(t *testing.T) {
 	f := &fakeSamba{conf: baseConf, parses: true}
 	shareRunner := f.runner()
 	installing, releaseInstall := make(chan struct{}), make(chan struct{})
-	blocked := remotetest.New().When(func(string) bool { return true }, func(c string) remotetest.Reply {
+	blocked := remotetest.New().WhenInput(func(string) bool { return true }, func(c, stdin string) remotetest.Reply {
 		if strings.HasPrefix(unescalate(c), "staging=$(mktemp)") {
 			close(installing)
 			<-releaseInstall
 		}
-		out, stderr, code, err := shareRunner.Run(t.Context(), c, nil)
+		out, stderr, code, err := shareRunner.Run(t.Context(), c, []byte(stdin))
 		return remotetest.Reply{Stdout: string(out), Stderr: string(stderr), Code: code, Err: err}
 	}, 0)
 	shareMachine := &machine{runner: blocked, cfg: remote.Config{Escalation: "sudo"}}

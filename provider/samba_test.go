@@ -217,11 +217,9 @@ func TestShareDiffers(t *testing.T) {
 	})
 }
 
-func TestHeredocInto(t *testing.T) {
-	if got := heredocInto(`"$staging"`, "a\nb"); got != "cat > \"$staging\" <<'PULUMI_EOF'\na\nb\nPULUMI_EOF\n" {
-		t.Fatalf("%q", got)
-	}
-	if got := heredocInto("/x", "a\n", "chmod 0644 /x"); got != "cat > /x <<'PULUMI_EOF' && chmod 0644 /x\na\nPULUMI_EOF\n" {
-		t.Fatalf("%q", got)
+func TestSambaApplyCommandCarriesNoContent(t *testing.T) {
+	got := sambaApplyCommand("/etc/samba/smb.conf")
+	if !strings.Contains(got, `cat > "$staging" && { testparm -s "$staging"`) {
+		t.Fatalf("the staged file is not written from stdin before testparm: %q", got)
 	}
 }

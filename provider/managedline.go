@@ -132,7 +132,7 @@ func settleLine(ctx context.Context, m *machine, a ManagedLineArgs) (ManagedLine
 	}
 	updated := line.UpsertLine(current.out, lineArgs(wanted))
 	if updated != current.out {
-		if _, err := m.must(ctx, m.escalate(heredoc(wanted.Path, updated))); err != nil {
+		if _, err := m.feed(ctx, writeFromStdin(shellQuote(wanted.Path)), []byte(fileBody(updated))); err != nil {
 			return wanted, err
 		}
 	}
@@ -282,7 +282,7 @@ func (ManagedLine) Delete(ctx context.Context, req infer.DeleteRequest[ManagedLi
 		return infer.DeleteResponse{}, fmt.Errorf("could not read %s: %s", path, jscompat.Trim(current.err))
 	}
 	if updated := line.RemoveLine(current.out, marker, req.State.Comment); updated != current.out {
-		_, err = m.must(ctx, m.escalate(heredoc(path, updated)))
+		_, err = m.feed(ctx, writeFromStdin(shellQuote(path)), []byte(fileBody(updated)))
 	}
 	return infer.DeleteResponse{}, err
 }

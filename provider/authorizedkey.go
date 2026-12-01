@@ -198,11 +198,11 @@ func splitAuthorized(text string) (options []string, key string) {
 	return options, key
 }
 
-// authorizedWriteCommand puts the file in place with both modes and the owner, every time.
-func authorizedWriteCommand(path, user, content string) string {
+// authorizedWriteCommand puts the file fed on stdin in place with both modes and the owner, every time.
+func authorizedWriteCommand(path, user string) string {
 	directory := parentOf(path)
 	return "mkdir -p " + shellQuote(directory) + " && " +
-		heredoc(path, content,
+		writeFromStdin(shellQuote(path),
 			"chmod "+authorizedDirectoryMode+" "+shellQuote(directory),
 			"chmod "+authorizedFileMode+" "+shellQuote(path),
 			"chown -R "+shellQuote(user)+" "+shellQuote(directory))
@@ -239,7 +239,7 @@ func settleAuthorizedKey(ctx context.Context, m *machine, a AuthorizedKeyArgs) (
 		if err != nil {
 			return AuthorizedKeyState{}, err
 		}
-		if _, err := m.must(ctx, m.escalate(authorizedWriteCommand(path, a.User, authkeys.UpsertAuthorized(current, a.Key, line)))); err != nil {
+		if _, err := m.feed(ctx, authorizedWriteCommand(path, a.User), []byte(fileBody(authkeys.UpsertAuthorized(current, a.Key, line)))); err != nil {
 			return AuthorizedKeyState{}, err
 		}
 	}
