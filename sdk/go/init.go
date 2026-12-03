@@ -85,6 +85,8 @@ func (m *module) Construct(ctx *pulumi.Context, name, typ, urn string) (r pulumi
 		r = &SystemdInstance{}
 	case "homelab:index:SystemdUnit":
 		r = &SystemdUnit{}
+	case "homelab:index:SystemdUserUnit":
+		r = &SystemdUserUnit{}
 	case "homelab:index:User":
 		r = &User{}
 	default:

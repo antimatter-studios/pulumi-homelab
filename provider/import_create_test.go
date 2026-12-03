@@ -166,6 +166,9 @@ func importCreateCases() []importCreateCase {
 		{typ: "SystemdUnit", id: "t3code", machine: func(*testing.T) *remotetest.Runner {
 			return remotetest.New().When(contains2("systemctl show"), reply("UnitFileState=enabled ActiveState=active 644\n[Service]\nExecStart=/bin/true\n", 0), 0)
 		}},
+		{typ: "SystemdUserUnit", id: "t3code/t3code", machine: func(*testing.T) *remotetest.Runner {
+			return remotetest.New().When(contains2("systemctl --user show"), reply("linger\n/home/t3code/.config/systemd/user/t3code.service\nUnitFileState=enabled ActiveState=active \n644\n#pulumi-homelab#\n[Service]\nExecStart=/bin/true\n", 0), 0)
+		}},
 		// an archive's source and an installer's script are on no machine: the program declares them
 		{typ: "Archive", id: "mise@/opt/mise/1.0@/opt/mise/current", machine: func(*testing.T) *remotetest.Runner {
 			return remotetest.New().When(contains2("test -d '\\''/opt/mise/current'\\''"),

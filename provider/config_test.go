@@ -475,6 +475,7 @@ func TestRouteChangeLeavesEveryResourceDiffUnchanged(t *testing.T) {
 		"Symlink":         declaration(map[string]any{"path": "/srv/link", "target": "/srv/tool"}),
 		"SystemdInstance": declaration(map[string]any{"template": "example@.service", "instance": "test"}),
 		"SystemdUnit":     declaration(map[string]any{"name": "tool.service", "unit": "[Service]\nExecStart=/bin/true\n"}),
+		"SystemdUserUnit": declaration(map[string]any{"user": "example", "name": "tool", "unit": "[Service]\nExecStart=/bin/true\n"}),
 		"User":            declaration(map[string]any{"name": "example", "shell": "/bin/sh"}),
 	}
 

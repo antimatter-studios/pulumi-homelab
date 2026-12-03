@@ -97,6 +97,9 @@ export declare const SystemdInstance: typeof import("./systemdInstance").Systemd
 export { SystemdUnitArgs } from "./systemdUnit";
 export type SystemdUnit = import("./systemdUnit").SystemdUnit;
 export declare const SystemdUnit: typeof import("./systemdUnit").SystemdUnit;
+export { SystemdUserUnitArgs } from "./systemdUserUnit";
+export type SystemdUserUnit = import("./systemdUserUnit").SystemdUserUnit;
+export declare const SystemdUserUnit: typeof import("./systemdUserUnit").SystemdUserUnit;
 export { UserArgs } from "./user";
 export type User = import("./user").User;
 export declare const User: typeof import("./user").User;

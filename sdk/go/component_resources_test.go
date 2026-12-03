@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -467,8 +468,111 @@ func TestT3CodeSecondaryAccountAndImportTransformation(t *testing.T) {
 	equal(t, m.registration(t, "other-link-t3").RegisterRPC.GetImportId(), "/srv/other/.local/bin/t3@launcher")
 	equal(t, m.registration(t, "other-archive-t3").Inputs["url"].StringValue(), "https://example.invalid/custom")
 	equal(t, m.registration(t, "sshkey-other-git").Inputs["comment"].StringValue(), "other@t3-other")
+	equal(t, m.registration(t, "file-other-gitconfig").Inputs["content"].StringValue(), "")
 	deepEqual(t, m.registration(t, "user-other").Inputs["groups"].Mappable(), []any{})
 	unit := m.registration(t, "unit-other").Inputs["unit"].StringValue()
 	contains(t, unit, "/etc/systemd/system/t3-other.service")
 	contains(t, unit, "\nCPUWeight=25\n")
+}
+
+func TestT3CodeAsTheAccountsOwnService(t *testing.T) {
+	m := runComponent(t, func(ctx *pulumi.Context) error {
+		p, err := mockMachine(ctx)
+		if err != nil {
+			return err
+		}
+		_, err = T3CodeResource(ctx, p, &T3CodeArgs{
+			Account: new("other"), Home: "/home/other", Workspace: "/work", Agents: []AgentSpec{}, DisableSudo: true,
+			Unit: &UnitArgs{Name: new("t3-other"), UserUnit: true, RequiresMount: "/mnt/work", RequiresFile: "/work/.here"},
+		})
+		return err
+	})
+	if _, found := m.registrations["unit-other"]; found {
+		t.Error("a system unit was declared as well")
+	}
+	inputs := m.registration(t, "user-unit-other").Inputs
+	equal(t, inputs["user"].StringValue(), "other")
+	equal(t, inputs["name"].StringValue(), "t3-other")
+	unit := inputs["unit"].StringValue()
+	for _, line := range []string{
+		"\nWorkingDirectory=/work\n", "\nExecStartPre=/usr/bin/test -f /work/.here\n", "\nExecStart=/home/other/.local/bin/t3 serve /work\n",
+		"\nStartLimitIntervalSec=0\n", "\nRestart=always\n", "\nBindsTo=mnt-work.mount\nAfter=mnt-work.mount\n",
+		"\nWantedBy=default.target\nUpheldBy=mnt-work.mount\n",
+	} {
+		contains(t, unit, line)
+	}
+	if strings.Contains(unit, "\nUser=") || strings.Contains(unit, "network-online") {
+		t.Errorf("a user unit has no User= and no system targets:\n%s", unit)
+	}
+}
+
+func TestT3CodeOnAnExistingAccount(t *testing.T) {
+	var refused error
+	m := runComponent(t, func(ctx *pulumi.Context) error {
+		p, err := mockMachine(ctx)
+		if err != nil {
+			return err
+		}
+		person, err := NewUser(ctx, "user-person", &UserArgs{Name: pulumi.String("person"), Shell: pulumi.String("/bin/bash")}, pulumi.Provider(p))
+		if err != nil {
+			return err
+		}
+		_, refused = T3CodeResource(ctx, p, &T3CodeArgs{
+			Account: new("person"), User: person, UID: new(1000), Home: "/home/person", Workspace: "/work", Agents: []AgentSpec{}, DisableSudo: true,
+		})
+		_, err = T3CodeResource(ctx, p, &T3CodeArgs{
+			Account: new("person"), User: person, Home: "/home/person", Workspace: "/work", Agents: []AgentSpec{}, DisableSudo: true,
+			Git: T3GitArgs{KeyFile: "id_ed25519_t3"},
+			Unit: &UnitArgs{UserUnit: true, Limits: UnitLimits{
+				MemoryLow: "3G", ManagedOOMMemoryPressure: "kill", ManagedOOMMemoryPressureLimit: "60%", ManagedOOMPreference: "avoid",
+			}},
+		})
+		return err
+	})
+	if refused == nil {
+		t.Error("UID was accepted for an account that is declared elsewhere")
+	}
+	if _, found := m.registrations["dir-person-home"]; found {
+		t.Error("the home of an existing account was declared")
+	}
+	if _, found := m.registrations["file-person-gitconfig"]; found {
+		t.Error("the existing account's git configuration was declared without content")
+	}
+	equal(t, m.registration(t, "sshkey-person-git").Inputs["path"].StringValue(), "/home/person/.ssh/id_ed25519_t3")
+	unit := m.registration(t, "user-unit-person").Inputs["unit"].StringValue()
+	for _, line := range []string{"MemoryLow=3G", "ManagedOOMMemoryPressure=kill", "ManagedOOMMemoryPressureLimit=60%", "ManagedOOMPreference=avoid"} {
+		contains(t, unit, "\n"+line+"\n")
+	}
+}
+
+func TestT3CodeExistingAccountHomeOptions(t *testing.T) {
+	m := runComponent(t, func(ctx *pulumi.Context) error {
+		p, err := mockMachine(ctx)
+		if err != nil {
+			return err
+		}
+		person, err := NewUser(ctx, "user-person", &UserArgs{Name: pulumi.String("person"), Shell: pulumi.String("/bin/bash")}, pulumi.Provider(p))
+		if err != nil {
+			return err
+		}
+		result, err := T3CodeResource(ctx, p, &T3CodeArgs{
+			Account: new("person"), User: person, Home: "/home/person", Workspace: "/work",
+			Git: T3GitArgs{Config: "[core]\n\teditor = vi\n"}, DisableSudo: true,
+		})
+		if err != nil {
+			return err
+		}
+		key, err := internals.UnsafeAwaitOutput(ctx.Context(), result.PublicKey)
+		if err != nil {
+			return err
+		}
+		deepEqual(t, key.Value, "")
+		return nil
+	})
+	equal(t, m.registration(t, "file-person-gitconfig").Inputs["content"].StringValue(), "[core]\n\teditor = vi\n")
+	for _, name := range []string{"dir-person-dotssh", "dir-person-opt", "sshkey-person-git", "person-archive-gh", "person-install-claude", "person-install-codex", "person-install-opencode", "person-link-opencode"} {
+		if _, found := m.registrations[name]; found {
+			t.Errorf("%s was declared without opting in", name)
+		}
+	}
 }
