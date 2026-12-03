@@ -396,6 +396,11 @@ install that with `Archive` — which turns an unrepeatable afternoon into a ver
 | **`SystemdInstance`** | `template` `instance` `enabled?` `started?` `suffix?` | `systemctl is-enabled` and `is-active` |
 | **`SshTunnel`** | `to` `port?` `identity` `runAs` `forwards` `restartSec?` `unit?` `directory?` | the unit file, `systemctl show`, **and the `-R` flags on the running process** |
 
+`SystemdUnit` and `SystemdUserUnit` apply comment, blank-line, and trailing-whitespace edits
+without restarting the service. They reload systemd after rewriting the file if the manager is
+running, and correct mode drift in place. Changes to directives, their ordering, or their sections
+still restart a service declared to be running.
+
 **`SshTunnel`** is a machine behind NAT publishing ports on a bastion it can reach:
 
 ```ts

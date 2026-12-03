@@ -15,8 +15,7 @@ import (
 )
 
 // SystemdUnit is a service unit file, enabled and started as declared. Ported from
-// src/resources/systemd.ts. Only what differs is done: a changed file is rewritten and restarts
-// the service, an enablement change alone does not.
+// src/resources/systemd.ts. The service restarts when unit settings change.
 type SystemdUnit struct{}
 
 // SystemdUnitArgs are the inputs of a SystemdUnit.
@@ -107,27 +106,53 @@ func readUnit(ctx context.Context, m *machine, name, directory string) (*Systemd
 	return &read, nil
 }
 
-type unitActs struct{ rewrite, relabel, bounce bool }
+type unitActs struct{ rewrite, chmod, relabel, bounce bool }
+
+// unitChanges is shared by the system and user managers for an existing unit file.
+func unitChanges(oldUnit, newUnit, oldMode, newMode string, relabel, activityChanged bool) unitActs {
+	rewrite := oldUnit != newUnit
+	return unitActs{
+		rewrite: rewrite,
+		chmod:   oldMode != newMode,
+		relabel: relabel,
+		bounce:  activityChanged || rewrite && !systemd.EquivalentUnitFiles(oldUnit, newUnit),
+	}
+}
+
+func (a unitActs) reportPreview(ctx context.Context) {
+	if !(a.rewrite || a.chmod) || a.relabel || a.bounce {
+		return
+	}
+	if raw, ok := infer.GetRawRequest[p.UpdateRequest](ctx); ok && raw.Inputs.HasComputed() {
+		return
+	}
+	p.GetLogger(ctx).Info("The unit file will be updated without restarting the service.")
+}
 
 // actsNeeded is what has to happen to make current into wanted, and nothing else.
 func actsNeeded(current *SystemdUnitState, wanted SystemdUnitState) unitActs {
-	rewrite := current == nil || current.Unit != wanted.Unit || current.Mode != wanted.Mode
-	relabel := current == nil || current.Enabled != wanted.Enabled
-	bounce := rewrite || current == nil || current.Started != wanted.Started
-	return unitActs{rewrite, relabel, bounce}
+	if current == nil {
+		return unitActs{rewrite: true, relabel: true, bounce: true}
+	}
+	content := wanted.Unit
+	if current.Unit != content {
+		content = fileBody(content)
+	}
+	return unitChanges(current.Unit, content, current.Mode, wanted.Mode,
+		current.Enabled != wanted.Enabled, current.Started != wanted.Started)
 }
 
 // unitApplyCommand is the one command for the acts needed, or "" when there are none, and the unit
 // file to feed it when it rewrites the unit (nil otherwise).
 func unitApplyCommand(s SystemdUnitState, current *SystemdUnitState) (string, []byte) {
 	acts := actsNeeded(current, s)
-	if !acts.rewrite && !acts.relabel && !acts.bounce {
-		return "", nil
-	}
 	file, unit := unitPath(s.Name, s.Directory), shellQuote(s.Name)
 	var steps []string
+	if acts.rewrite || acts.chmod {
+		steps = append(steps, "chmod "+s.Mode+" "+shellQuote(file))
+	}
 	if acts.rewrite {
-		steps = append(steps, "chmod "+s.Mode+" "+shellQuote(file), "systemctl daemon-reload")
+		steps = append(steps, "systemctl daemon-reload")
 	}
 	if acts.relabel {
 		verb := "disable"
@@ -246,6 +271,7 @@ func (SystemdUnit) Update(ctx context.Context, req infer.UpdateRequest[SystemdUn
 	wanted := unitWanted(req.Inputs)
 	wanted.Name = req.ID
 	if req.DryRun {
+		actsNeeded(&req.State, wanted).reportPreview(ctx)
 		wanted.UnitFileState = req.State.UnitFileState
 		return infer.UpdateResponse[SystemdUnitState]{Output: wanted}, nil
 	}
@@ -260,7 +286,7 @@ func (SystemdUnit) Update(ctx context.Context, req infer.UpdateRequest[SystemdUn
 // Diff: a rename replaces (delete before replace); content, enablement, running and mode update.
 func (SystemdUnit) Diff(_ context.Context, req infer.DiffRequest[SystemdUnitArgs, SystemdUnitState]) (p.DiffResponse, error) {
 	old, wanted := req.State, unitWanted(req.Inputs)
-	changed := old.Unit != wanted.Unit || old.Enabled != wanted.Enabled || old.Started != wanted.Started || old.Mode != wanted.Mode
+	changed := actsNeeded(&old, wanted) != (unitActs{})
 	var replaces []string
 	if old.Name != wanted.Name {
 		replaces = []string{"name"}

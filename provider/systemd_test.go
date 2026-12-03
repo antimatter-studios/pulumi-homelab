@@ -16,18 +16,18 @@ func TestActsNeeded(t *testing.T) {
 		want    unitActs
 	}{
 		{"nothing when it matches", &running, running, unitActs{}},
-		{"restarts a changed unit", &running, *with(func(s *SystemdUnitState) { s.Unit = "[Unit]\nDescription=y\n" }), unitActs{true, false, true}},
-		{"enables without restarting", with(func(s *SystemdUnitState) { s.Enabled = false }), running, unitActs{false, true, false}},
-		{"starts without rewriting", with(func(s *SystemdUnitState) { s.Started = false }), running, unitActs{false, false, true}},
-		{"everything for a new unit", nil, running, unitActs{true, true, true}},
+		{"restarts a changed unit", &running, *with(func(s *SystemdUnitState) { s.Unit = "[Unit]\nDescription=y\n" }), unitActs{rewrite: true, bounce: true}},
+		{"enables without restarting", with(func(s *SystemdUnitState) { s.Enabled = false }), running, unitActs{relabel: true}},
+		{"starts without rewriting", with(func(s *SystemdUnitState) { s.Started = false }), running, unitActs{bounce: true}},
+		{"everything for a new unit", nil, running, unitActs{rewrite: true, relabel: true, bounce: true}},
 	}
 	for _, c := range cases {
 		if got := actsNeeded(c.current, c.wanted); got != c.want {
 			t.Errorf("%s: got %+v, want %+v", c.name, got, c.want)
 		}
 	}
-	if !actsNeeded(with(func(s *SystemdUnitState) { s.Mode = "0600" }), running).rewrite {
-		t.Error("rewrites when only the mode differs")
+	if got := actsNeeded(with(func(s *SystemdUnitState) { s.Mode = "0600" }), running); got != (unitActs{chmod: true}) {
+		t.Errorf("mode drift changes only the mode in place: %+v", got)
 	}
 	if got, data := unitApplyCommand(running, &running); got != "" || data != nil {
 		t.Errorf("an update that changes nothing sends nothing: %q %q", got, data)
