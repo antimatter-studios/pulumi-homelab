@@ -85,7 +85,33 @@ func seedTestStat(t *testing.T, path string) os.FileInfo {
 	return info
 }
 
+// Publication needs a protected chain of parent directories. The ARC runner
+// shares /tmp with its Podman sidecar, so put writable fixtures in the test
+// user's home.
+func createOnlyFixtureDir(t *testing.T) string {
+	t.Helper()
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	home, err = filepath.EvalSymlinks(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := os.MkdirTemp(home, ".pulumi-create-only-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Error(err)
+		}
+	})
+	return dir
+}
+
 func TestCreateOnlySeedRemainsAfterRecordDeletion(t *testing.T) {
+	t.Setenv("TMPDIR", createOnlyFixtureDir(t))
 	runner, inputs, path := createOnlyFileTestServer(t)
 	inputs = inputs.Set("owner", property.New(strconv.Itoa(os.Getuid()))).
 		Set("group", property.New(strconv.Itoa(os.Getgid()))).Set("mode", property.New("0600"))
@@ -130,7 +156,7 @@ func testArchive(t *testing.T) []byte {
 func TestCreateOnlyArchiveAtomicPublicationOnLinux(t *testing.T) {
 	m := &machine{runner: seedLocalRunner{}, cfg: remote.Config{Escalation: "none"}}
 	payload := testArchive(t)
-	prefix := filepath.Join(t.TempDir(), "install")
+	prefix := filepath.Join(createOnlyFixtureDir(t), "install")
 	entered, proceed := make(chan struct{}), make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		close(entered)

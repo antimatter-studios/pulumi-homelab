@@ -67,7 +67,7 @@ jobs:
       - name: Inspect test filesystems
         run: |
           id
-          for directory in / /tmp "${TMPDIR:-/tmp}" "$RUNNER_TEMP" "$PWD"; do
+          for directory in / /tmp "${TMPDIR:-/tmp}" "$HOME" "$RUNNER_TEMP" "$PWD"; do
             stat -Lc '%n uid=%u gid=%g mode=%a device=%d' "$directory"
             findmnt -T "$directory" -no TARGET,FSTYPE
           done
