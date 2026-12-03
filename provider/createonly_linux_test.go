@@ -158,7 +158,7 @@ func TestCreateOnlyArchiveAtomicPublicationOnLinux(t *testing.T) {
 	select {
 	case <-entered:
 	case result := <-finished:
-		t.Fatalf("never staged the archive: %+v", result)
+		t.Fatalf("never staged the archive: %v (observation: %+v)", result.error, result.seedObservation)
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
@@ -175,7 +175,7 @@ func TestCreateOnlyArchiveAtomicPublicationOnLinux(t *testing.T) {
 	close(proceed)
 	result := <-finished
 	if result.error != nil || result.Created || result.Kind != "directory" {
-		t.Fatalf("overlapping archive creation: %+v", result)
+		t.Fatalf("overlapping archive creation: %v (observation: %+v)", result.error, result.seedObservation)
 	}
 	after := seedTestStat(t, prefix)
 	if !reflect.DeepEqual(before.Sys(), after.Sys()) {

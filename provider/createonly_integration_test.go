@@ -20,8 +20,9 @@ func createOnlySystemd(t *testing.T) (lifecycleServer, func(string) string) {
 	if out, err := exec.CommandContext(t.Context(), "docker", "build", "-q", "-t", image, "testdata/debian13-create-only").CombinedOutput(); err != nil {
 		t.Fatalf("docker build: %v\n%s", err, out)
 	}
-	out, err := exec.CommandContext(t.Context(), "docker", "run", "--rm", "-d", "--privileged", "--cgroupns=private",
-		"--tmpfs", "/run", "--tmpfs", "/run/lock", image).CombinedOutput()
+	// Keep an exited container until cleanup so a boot failure still has logs.
+	out, err := exec.CommandContext(t.Context(), "docker", "run", "-d", "--privileged", "--cgroupns=private",
+		"--tmpfs", "/run", "--tmpfs", "/run/lock", "--tmpfs", "/home:mode=0755", image).CombinedOutput()
 	if err != nil {
 		t.Fatalf("docker run: %v\n%s", err, out)
 	}
@@ -30,14 +31,13 @@ func createOnlySystemd(t *testing.T) (lifecycleServer, func(string) string) {
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
 	for {
-		_, _, status, err := d.Run(ctx, "systemctl start systemd-logind.service", nil)
+		stdout, stderr, status, err := d.Run(ctx, "systemctl start systemd-logind.service", nil)
 		if status == 0 && err == nil {
 			break
 		}
 		select {
 		case <-ctx.Done():
-			logs, _ := exec.Command("docker", "logs", "--tail", "40", d.id).CombinedOutput()
-			t.Fatalf("systemd-logind did not start: %v\n%s", err, logs)
+			reportSystemdBootFailure(t, d.id, status, err, stdout, stderr)
 		case <-time.After(300 * time.Millisecond):
 		}
 	}
@@ -46,6 +46,22 @@ func createOnlySystemd(t *testing.T) (lifecycleServer, func(string) string) {
 		t.Fatal(err)
 	}
 	return s, func(command string) string { return d.sh(t, command) }
+}
+
+func reportSystemdBootFailure(t *testing.T, container string, status int, bootErr error, stdout, stderr []byte) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	for _, args := range [][]string{
+		{"inspect", "--format", "{{json .State}}", container},
+		{"logs", "--tail", "80", container},
+		{"exec", container, "systemctl", "status", "--no-pager", "--full", "dbus.service", "systemd-logind.service"},
+		{"exec", container, "journalctl", "--boot", "--no-pager", "--lines=100", "-u", "dbus.service", "-u", "systemd-logind.service"},
+	} {
+		out, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput()
+		t.Logf("docker %s: %v\n%s", strings.Join(args, " "), err, out)
+	}
+	t.Fatalf("systemd-logind did not start (exit %d, %v)\n%s\n%s", status, bootErr, stdout, stderr)
 }
 
 func checkSeedLifecycle(t *testing.T, s lifecycleServer, typ, id, importID string, inputs, changed property.Map) {
@@ -81,6 +97,7 @@ func TestCreateOnlyAccountInstallerAndUnitsOnDebian13(t *testing.T) {
 		home = "/home/seedperson"
 		bin  = home + "/.local/bin/tool"
 	)
+	expect(t, root, `test "$(stat -c %d /)" != "$(stat -c %d /home)" && stat -c '%u:%a' /home`, "0:755\n")
 	account := m("name", "seedperson", "home", home, "shell", "/bin/bash", "uid", 1764, "createOnly", true)
 	checkSeedLifecycle(t, s, "User", "seedperson", "seedperson", account, account.Set("shell", property.New("/bin/false")))
 	expect(t, root, "getent passwd seedperson | cut -d: -f3,6,7", "1764:"+home+":/bin/bash\n")
