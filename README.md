@@ -392,6 +392,7 @@ install that with `Archive` — which turns an unrepeatable afternoon into a ver
 | | Arguments | Reads from |
 |---|---|---|
 | **`SystemdUnit`** | `name` `unit` `enabled?` `started?` `mode?` | `systemctl show` and the unit file |
+| **`SystemdUserUnit`** | `user` `name` `unit` `enabled?` `started?` `mode?` | `systemctl --user show`, as the account, and the unit file in its home |
 | **`SystemdInstance`** | `template` `instance` `enabled?` `started?` `suffix?` | `systemctl is-enabled` and `is-active` |
 | **`SshTunnel`** | `to` `port?` `identity` `runAs` `forwards` `restartSec?` `unit?` `directory?` | the unit file, `systemctl show`, **and the `-R` flags on the running process** |
 

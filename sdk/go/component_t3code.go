@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -75,12 +76,20 @@ type T3CodeArgs struct {
 	DisableSudo      bool
 	Unit             *UnitArgs
 	AccountDependsOn []pulumi.Resource
+	// User is an account that something else already declares. Then neither the account nor its home is
+	// declared here, and UID, PrimaryGroup, Groups and AccountDependsOn must be empty. Git configuration,
+	// an SSH key and agent CLI installs are opt-in for this account.
+	User *User
 }
 
 // T3GitArgs supplies the entire git configuration and optional key comment.
 type T3GitArgs struct {
+	// Config is the entire .gitconfig. An empty value leaves an existing account's file alone.
 	Config     string
 	KeyComment *string
+	// KeyFile is the name of the key in ~/.ssh. When empty it defaults to id_ed25519 for a
+	// dedicated account and skips the key resource for an existing account.
+	KeyFile string
 }
 
 // T3SudoArgs selects the sudoers file. Set DisableSudo on T3CodeArgs to omit the rule.
@@ -93,16 +102,29 @@ type UnitArgs struct {
 	Name   *string
 	Limits UnitLimits
 	TmpDir string
+	// UserUnit makes the service the account's own: a SystemdUserUnit in its home, running from boot through
+	// lingering, instead of a system service that switches to the account.
+	UserUnit bool
+	// RequiresMount is a mount point the service follows: it starts when that is mounted, stops when it
+	// is not, and starts again when it returns. Only with UserUnit.
+	RequiresMount string
+	// RequiresFile is a file that must exist before the service starts. Until it does, the service
+	// fails and is tried again, for ever. Only with UserUnit.
+	RequiresFile string
 }
 
 // UnitLimits describes optional systemd service limits. Weights must be integers in [1, 10000].
 type UnitLimits struct {
-	MemoryHigh    string
-	MemoryMax     string
-	MemorySwapMax string
-	OOMPolicy     string
-	CPUWeight     *float64
-	IOWeight      *float64
+	MemoryLow                     string
+	MemoryHigh                    string
+	MemoryMax                     string
+	MemorySwapMax                 string
+	OOMPolicy                     string
+	ManagedOOMMemoryPressure      string
+	ManagedOOMMemoryPressureLimit string
+	ManagedOOMPreference          string
+	CPUWeight                     *float64
+	IOWeight                      *float64
 }
 
 // UnitResourceLines renders the optional settings in systemd [Service] order.
@@ -113,10 +135,14 @@ func UnitResourceLines(unit *UnitArgs) (string, error) {
 	limits := unit.Limits
 	lines := []string{}
 	for _, setting := range []struct{ name, value string }{
+		{"MemoryLow", limits.MemoryLow},
 		{"MemoryHigh", limits.MemoryHigh},
 		{"MemoryMax", limits.MemoryMax},
 		{"MemorySwapMax", limits.MemorySwapMax},
 		{"OOMPolicy", limits.OOMPolicy},
+		{"ManagedOOMMemoryPressure", limits.ManagedOOMMemoryPressure},
+		{"ManagedOOMMemoryPressureLimit", limits.ManagedOOMMemoryPressureLimit},
+		{"ManagedOOMPreference", limits.ManagedOOMPreference},
 	} {
 		if setting.value != "" {
 			lines = append(lines, setting.name+"="+setting.value)
@@ -175,7 +201,7 @@ type T3Code struct {
 	Opt          string
 	Workspace    string
 	UnitName     string
-	PublicKey    pulumi.StringOutput
+	PublicKey    pulumi.StringOutput // Empty when a Git key was not requested for an existing account.
 }
 
 // T3CodeResource declares the resources for a headless T3 Code system service.
@@ -204,21 +230,28 @@ func T3CodeResource(ctx *pulumi.Context, provider *Provider, args *T3CodeArgs) (
 	withDeps := func(deps ...pulumi.Resource) []pulumi.ResourceOption {
 		return []pulumi.ResourceOption{providerOpt, pulumi.DependsOn(deps)}
 	}
-	userArgs := &UserArgs{
-		Name: accountInput, Shell: pulumi.String("/bin/bash"), Home: pulumi.String(home),
-		CreateHome: pulumi.Bool(true), Groups: pulumi.ToStringArray(args.Groups),
+	user := args.User
+	if user != nil && (args.UID != nil || args.PrimaryGroup != nil || len(args.Groups)+len(args.AccountDependsOn) > 0) {
+		return nil, fmt.Errorf("T3CodeArgs.User is an existing account: leave UID, PrimaryGroup, Groups and AccountDependsOn empty")
 	}
-	if args.UID != nil {
-		userArgs.Uid = pulumi.Int(*args.UID)
-	}
-	userDeps := args.AccountDependsOn
-	if args.PrimaryGroup != nil {
-		userArgs.Group = accountInput
-		userDeps = append([]pulumi.Resource{args.PrimaryGroup}, userDeps...)
-	}
-	user, err := NewUser(ctx, "user-"+account, userArgs, withDeps(userDeps...)...)
-	if err != nil {
-		return nil, err
+	if user == nil {
+		userArgs := &UserArgs{
+			Name: accountInput, Shell: pulumi.String("/bin/bash"), Home: pulumi.String(home),
+			CreateHome: pulumi.Bool(true), Groups: pulumi.ToStringArray(args.Groups),
+		}
+		if args.UID != nil {
+			userArgs.Uid = pulumi.Int(*args.UID)
+		}
+		userDeps := args.AccountDependsOn
+		if args.PrimaryGroup != nil {
+			userArgs.Group = accountInput
+			userDeps = append([]pulumi.Resource{args.PrimaryGroup}, userDeps...)
+		}
+		created, err := NewUser(ctx, "user-"+account, userArgs, withDeps(userDeps...)...)
+		if err != nil {
+			return nil, err
+		}
+		user = created
 	}
 
 	directory := func(name, path, mode string, dep pulumi.Resource) (*Directory, error) {
@@ -226,8 +259,10 @@ func T3CodeResource(ctx *pulumi.Context, provider *Provider, args *T3CodeArgs) (
 			Path: pulumi.String(path), Owner: accountInput, Group: accountInput, Mode: pulumi.String(mode),
 		}, withDeps(dep)...)
 	}
-	if _, err := directory("home", home, "0700", user); err != nil {
-		return nil, err
+	if args.User == nil {
+		if _, err := directory("home", home, "0700", user); err != nil {
+			return nil, err
+		}
 	}
 	if _, err := NewAptPackages(ctx, "pkg-"+account+"-tools", &AptPackagesArgs{
 		Names: pulumi.ToStringArray([]string{"git", "curl", "ca-certificates", "unzip"}),
@@ -254,9 +289,16 @@ func T3CodeResource(ctx *pulumi.Context, provider *Provider, args *T3CodeArgs) (
 	if err != nil {
 		return nil, err
 	}
-	optDir, err := directory("opt", opt, "0755", dotlocal)
-	if err != nil {
-		return nil, err
+	agents := args.Agents
+	if agents == nil && args.User == nil {
+		agents = AgentDefaults
+	}
+	var optDir *Directory
+	if args.User == nil || len(agents) > 0 {
+		optDir, err = directory("opt", opt, "0755", dotlocal)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	release := T3Default
@@ -289,10 +331,6 @@ func T3CodeResource(ctx *pulumi.Context, provider *Provider, args *T3CodeArgs) (
 		return nil, err
 	}
 
-	agents := args.Agents
-	if agents == nil {
-		agents = AgentDefaults
-	}
 	installation := agentInstallation{
 		ctx: ctx, named: named, options: withDeps, account: accountInput,
 		home: home, bin: bin, opt: opt, user: user, binDir: binDir, optDir: optDir,
@@ -303,19 +341,29 @@ func T3CodeResource(ctx *pulumi.Context, provider *Provider, args *T3CodeArgs) (
 		}
 	}
 
-	dotssh, err := directory("dotssh", home+"/.ssh", "0700", user)
-	if err != nil {
-		return nil, err
+	publicKey := pulumi.String("").ToStringOutput()
+	if args.User == nil || args.Git.KeyFile != "" {
+		dotssh, err := directory("dotssh", home+"/.ssh", "0700", user)
+		if err != nil {
+			return nil, err
+		}
+		keyFile := args.Git.KeyFile
+		if keyFile == "" {
+			keyFile = "id_ed25519"
+		}
+		key, err := NewSshKey(ctx, "sshkey-"+account+"-git", &SshKeyArgs{
+			Path: pulumi.String(home + "/.ssh/" + keyFile), Type: pulumi.String("ed25519"),
+			Comment: pulumi.String(stringOr(args.Git.KeyComment, account+"@"+keyHost)), Owner: accountInput, Group: accountInput,
+		}, withDeps(dotssh)...)
+		if err != nil {
+			return nil, err
+		}
+		publicKey = key.PublicKey
 	}
-	key, err := NewSshKey(ctx, "sshkey-"+account+"-git", &SshKeyArgs{
-		Path: pulumi.String(home + "/.ssh/id_ed25519"), Type: pulumi.String("ed25519"),
-		Comment: pulumi.String(stringOr(args.Git.KeyComment, account+"@"+keyHost)), Owner: accountInput, Group: accountInput,
-	}, withDeps(dotssh)...)
-	if err != nil {
-		return nil, err
-	}
-	if err := managedFile("file-"+account+"-gitconfig", home+"/.gitconfig", args.Git.Config, user); err != nil {
-		return nil, err
+	if args.User == nil || args.Git.Config != "" {
+		if err := managedFile("file-"+account+"-gitconfig", home+"/.gitconfig", args.Git.Config, user); err != nil {
+			return nil, err
+		}
 	}
 	if !args.DisableSudo {
 		file := "030_" + account
@@ -332,7 +380,20 @@ func T3CodeResource(ctx *pulumi.Context, provider *Provider, args *T3CodeArgs) (
 	if err != nil {
 		return nil, err
 	}
-	if _, err := NewSystemdUnit(ctx, "unit-"+account, &SystemdUnitArgs{
+	if args.Unit != nil && args.Unit.UserUnit {
+		unitText, err := t3UserUnit(account, workspace, bin, home, unitLines, args.Unit.RequiresMount, args.Unit.RequiresFile)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := NewSystemdUserUnit(ctx, "user-unit-"+account, &SystemdUserUnitArgs{
+			User: accountInput, Name: pulumi.String(unitName), Enabled: pulumi.Bool(true), Started: pulumi.Bool(true),
+			Unit: pulumi.String(unitText),
+		}, withDeps(user, t3, versions, binDir)...); err != nil {
+			return nil, err
+		}
+	} else if args.Unit != nil && args.Unit.RequiresMount+args.Unit.RequiresFile != "" {
+		return nil, fmt.Errorf("RequiresMount and RequiresFile need UserUnit")
+	} else if _, err := NewSystemdUnit(ctx, "unit-"+account, &SystemdUnitArgs{
 		Name: pulumi.String(unitName), Enabled: pulumi.Bool(true), Started: pulumi.Bool(true),
 		Unit: pulumi.String(t3SystemdUnit(unitName, account, workspace, bin, home, unitLines)),
 	}, withDeps(t3, versions, binDir)...); err != nil {
@@ -340,7 +401,7 @@ func T3CodeResource(ctx *pulumi.Context, provider *Provider, args *T3CodeArgs) (
 	}
 	return &T3Code{
 		Account: account, User: user, BinDirectory: binDir, Home: home, Bin: bin, Opt: opt,
-		Workspace: workspace, UnitName: unitName, PublicKey: key.PublicKey,
+		Workspace: workspace, UnitName: unitName, PublicKey: publicKey,
 	}, nil
 }
 
@@ -387,6 +448,59 @@ func registerAgentArchive(ctx *pulumi.Context, name, prefix string, account pulu
 		Prefix: pulumi.String(prefix), Strip: pulumi.Int(spec.Strip), Binary: pulumi.String(spec.Bin),
 		HealthCommand: command, VersionCommand: command, Owner: account, Group: account,
 	}, opts...)
+}
+
+// t3UserUnit is the system unit's service as the account's own. It has no User= or Group=, because the
+// account's systemd runs it, and nothing about the network, which that systemd knows nothing about.
+func t3UserUnit(account, workspace, bin, home, unitLines, requiresMount, requiresFile string) (string, error) {
+	follow, upheld, check := "", "", ""
+	if requiresMount != "" {
+		// Only the paths whose mount unit name needs no escaping.
+		if !regexp.MustCompile(`^(/[a-z0-9]+)+$`).MatchString(requiresMount) {
+			return "", fmt.Errorf("RequiresMount must be a path of plain lower-case names, not %q", requiresMount)
+		}
+		mount := strings.ReplaceAll(requiresMount[1:], "/", "-") + ".mount"
+		follow = "# Runs only while " + requiresMount + " is mounted: BindsTo stops it with the mount, UpheldBy below starts it again.\n" +
+			"BindsTo=" + mount + "\nAfter=" + mount + "\n"
+		upheld = "UpheldBy=" + mount + "\n"
+	}
+	if requiresFile != "" {
+		check = fmt.Sprintf(`
+# Not there: this fails, and Restart= tries again for ever. The service never runs without it.
+ExecStartPre=/usr/bin/test -f %s
+`, requiresFile)
+	}
+	return fmt.Sprintf(`# Managed by Pulumi as %[1]s's own service. Do not run
+# `+"`"+`t3 service install`+"`"+`: it writes a competing unit.
+[Unit]
+Description=T3 Code, headless agent harness
+StartLimitIntervalSec=0
+%[7]s
+[Service]
+Type=simple
+# The workspace, not the home: checkouts belong here, and the home holds the account's credentials.
+WorkingDirectory=%[2]s
+%[6]s
+# The launcher, not a path under .t3/runtime/versions. The trailing path is the working directory for
+# provider sessions.
+ExecStart=%[3]s/t3 serve %[2]s
+
+Environment=HOME=%[4]s
+# t3 finds claude, codex and opencode by looking for them on PATH.
+Environment=PATH=%[4]s/.local/share/mise/shims:%[3]s:/usr/local/bin:/usr/bin:/bin
+
+# "no" means sudo, where the account has it, keeps working.
+NoNewPrivileges=no
+
+Restart=always
+RestartSec=5
+%[5]s
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target
+%[8]s`, account, workspace, bin, home, unitLines, check, follow, upheld), nil
 }
 
 // Keep the unit text byte-for-byte compatible with the Node SDK.

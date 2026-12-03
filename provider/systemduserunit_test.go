@@ -1,0 +1,164 @@
+package homelab
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/antimatter-studios/pulumi-homelab/provider/remote/remotetest"
+	p "github.com/pulumi/pulumi-go-provider"
+	"github.com/pulumi/pulumi/sdk/v3/go/property"
+)
+
+func TestParseUserUnitRead(t *testing.T) {
+	const unit = "[Service]\nExecStart=/bin/true\n"
+	got, err := parseUserUnitRead("linger\n/home/a/.config/systemd/user/x.service\nUnitFileState=enabled ActiveState=active \n644\n#pulumi-homelab#\n" + unit)
+	if err != nil || !got.Linger || !got.Enabled || !got.Started || got.Mode != "0644" || got.Unit != unit || got.Path != "/home/a/.config/systemd/user/x.service" {
+		t.Errorf("%+v %v", got, err)
+	}
+	// The account's systemd is not up: nothing is known to be enabled or running.
+	got, err = parseUserUnitRead("none\n/p\n\n644\n#pulumi-homelab#\n" + unit)
+	if err != nil || got.Linger || got.Enabled || got.Started || got.Unit != unit {
+		t.Errorf("%+v %v", got, err)
+	}
+	if _, err := parseUserUnitRead("none\n"); err == nil {
+		t.Error("a short answer is refused")
+	}
+}
+
+func TestUserUnitApplyCommand(t *testing.T) {
+	running := userUnitWanted(SystemdUserUnitArgs{User: "jon", Name: "t3", Unit: "[Service]\n"})
+	if command, data := userUnitApplyCommand(running, &running); command != "" || data != nil {
+		t.Errorf("nothing to do sends nothing: %q %q", command, data)
+	}
+	noLinger := running
+	noLinger.Linger = false
+	command, data := userUnitApplyCommand(running, &noLinger)
+	if !strings.Contains(command, "loginctl enable-linger 'jon'") || strings.Contains(command, "restart") || data != nil {
+		t.Errorf("only lingering: %q %q", command, data)
+	}
+	stopped := running
+	stopped.Started = false
+	if command, data = userUnitApplyCommand(running, &stopped); !strings.Contains(command, "systemctl --user restart") || strings.Contains(command, "daemon-reload") || data != nil {
+		t.Errorf("only starting: %q %q", command, data)
+	}
+	if command, data = userUnitApplyCommand(running, nil); !strings.Contains(command, "systemctl --user enable") || string(data) != "[Service]\n" {
+		t.Errorf("a new unit: %q %q", command, data)
+	}
+}
+
+func TestSystemdUserUnitLifecycle(t *testing.T) {
+	const id = "person/tool"
+	const unit = "[Service]\nExecStart=/bin/true"
+	const path = "/home/person/.config/systemd/user/tool.service"
+	urn := urnOf("SystemdUserUnit", "tool")
+	inputs := props(map[string]property.Value{
+		"user": property.New("person"), "name": property.New("tool"), "unit": property.New(unit),
+	})
+
+	for _, tc := range []struct {
+		name         string
+		observed     string
+		imported     bool
+		wantChanges  bool
+		wantRetained bool
+	}{
+		{name: "unchanged", observed: unit + "\n"},
+		{name: "edited", observed: unit + "\nNice=5\n", wantChanges: true, wantRetained: true},
+		{name: "newline removed", observed: unit, wantRetained: true},
+		{name: "imported without newline", observed: unit, imported: true, wantRetained: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			content := ""
+			fake := remotetest.New().
+				When(contains2("systemctl --user show"), func(string) remotetest.Reply {
+					if content == "" {
+						return remotetest.Reply{Code: 8}
+					}
+					return remotetest.Reply{Stdout: "linger\n" + path + "\nUnitFileState=enabled ActiveState=active\n644\n#pulumi-homelab#\n" + content}
+				}, 0).
+				WhenInput(contains2("loginctl enable-linger"), func(_ string, data string) remotetest.Reply {
+					if data != unit+"\n" {
+						t.Errorf("wrote %q, want %q", data, unit+"\n")
+					}
+					content = data
+					return remotetest.Reply{}
+				}, 1).
+				When(contains2("sha256sum"), func(command string) remotetest.Reply {
+					if !strings.Contains(command, digestOf([]byte(content))) {
+						return remotetest.Reply{Code: 11}
+					}
+					content = ""
+					return remotetest.Reply{}
+				}, 1)
+			s := configured(t, fake)
+			readRequest := p.ReadRequest{ID: id, Urn: urn}
+			if !tc.imported {
+				created, err := s.Create(p.CreateRequest{Urn: urn, Properties: inputs})
+				if err != nil {
+					t.Fatal(err)
+				}
+				readRequest.Properties = created.Properties
+				readRequest.Inputs = inputs
+			}
+			content = tc.observed
+			read, err := s.Read(readRequest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Run("diff", func(t *testing.T) {
+				diff, err := s.Diff(p.DiffRequest{ID: id, Urn: urn, State: read.Properties, Inputs: inputs})
+				if err != nil || diff.HasChanges != tc.wantChanges {
+					t.Fatalf("diff after read: %+v, %v; want changes %t", diff, err, tc.wantChanges)
+				}
+			})
+			if err := s.Delete(p.DeleteRequest{ID: id, Urn: urn, Properties: read.Properties}); err != nil {
+				t.Fatal(err)
+			}
+			if (content != "") != tc.wantRetained {
+				t.Fatalf("content after delete = %q; want retained %t", content, tc.wantRetained)
+			}
+		})
+	}
+}
+
+// The write runs in a real shell with the account switch and systemd stood in for.
+func TestUserUnitApplyWritesAsTheAccount(t *testing.T) {
+	bin, home := t.TempDir(), t.TempDir()
+	stub := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	log := filepath.Join(bin, "log")
+	stub("getent", "echo 'jon:x:1:1::"+home+":/bin/sh'")
+	stub("id", "echo 1")
+	stub("loginctl", "echo loginctl \"$@\" >> "+log)
+	stub("systemctl", "echo systemctl \"$@\" >> "+log)
+	// runuser -u jon -- env -i A=.. PATH=.. sh -c CMD: keep the stubs on PATH.
+	stub("runuser", `shift 3; h=; for a in "$@"; do case "$a" in HOME=*) h=${a#HOME=};; esac; last=$a; done; HOME=$h sh -c "$last"`)
+	// mv -T is GNU; this stands in for it where the test runs on a Mac.
+	stub("mv", `shift 2; exec /bin/mv -- "$@"`)
+	command, data := userUnitApplyCommand(userUnitWanted(SystemdUserUnitArgs{User: "jon", Name: "t3", Unit: "[Service]\nExecStart=/bin/true"}), nil)
+	run := exec.Command("sh", "-c", command)
+	run.Env = []string{"PATH=" + bin + ":/usr/bin:/bin"}
+	run.Stdin = strings.NewReader(string(data))
+	if out, err := run.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	written, err := os.ReadFile(filepath.Join(home, ".config/systemd/user/t3.service"))
+	if err != nil || string(written) != "[Service]\nExecStart=/bin/true\n" {
+		t.Errorf("%q %v", written, err)
+	}
+	left, _ := os.ReadDir(filepath.Join(home, ".config/systemd/user"))
+	if len(left) != 1 {
+		t.Errorf("a staging file was left: %v", left)
+	}
+	calls, _ := os.ReadFile(log)
+	want := "loginctl enable-linger jon\nsystemctl start user@1.service\nsystemctl --user daemon-reload\nsystemctl --user enable t3.service\nsystemctl --user restart t3.service\n"
+	if string(calls) != want {
+		t.Errorf("got %s want %s", calls, want)
+	}
+}

@@ -170,6 +170,11 @@ export type SystemdUnit = import("./systemdUnit").SystemdUnit;
 export const SystemdUnit: typeof import("./systemdUnit").SystemdUnit = null as any;
 utilities.lazyLoad(exports, ["SystemdUnit"], () => require("./systemdUnit"));
 
+export { SystemdUserUnitArgs } from "./systemdUserUnit";
+export type SystemdUserUnit = import("./systemdUserUnit").SystemdUserUnit;
+export const SystemdUserUnit: typeof import("./systemdUserUnit").SystemdUserUnit = null as any;
+utilities.lazyLoad(exports, ["SystemdUserUnit"], () => require("./systemdUserUnit"));
+
 export { UserArgs } from "./user";
 export type User = import("./user").User;
 export const User: typeof import("./user").User = null as any;
@@ -253,6 +258,8 @@ const _module = {
                 return new SystemdInstance(name, <any>undefined, { urn })
             case "homelab:index:SystemdUnit":
                 return new SystemdUnit(name, <any>undefined, { urn })
+            case "homelab:index:SystemdUserUnit":
+                return new SystemdUserUnit(name, <any>undefined, { urn })
             case "homelab:index:User":
                 return new User(name, <any>undefined, { urn })
             default:

@@ -487,6 +487,21 @@ func replaceCases() []replaceRules {
 				{field: "directory", mutate: func(a *SystemdUnitArgs) { a.Directory = ptr("/run/systemd/system") }},
 			},
 		},
+		replaceCase[SystemdUserUnitArgs, SystemdUserUnitState]{
+			typ: "SystemdUserUnit", diff: SystemdUserUnit{}.Diff, dbr: true,
+			args: func() SystemdUserUnitArgs {
+				return SystemdUserUnitArgs{User: "t3code", Name: "t3code", Unit: "[Service]\n"}
+			},
+			state: stateOf(userUnitWanted),
+			rows: []replaceRow[SystemdUserUnitArgs]{
+				{field: "user", mutate: func(a *SystemdUserUnitArgs) { a.User = "other" }, replaces: []string{"user"}},
+				{field: "name", mutate: func(a *SystemdUserUnitArgs) { a.Name = "other" }, replaces: []string{"name"}},
+				{field: "unit", mutate: func(a *SystemdUserUnitArgs) { a.Unit = "[Service]\nNice=5\n" }},
+				{field: "enabled", mutate: func(a *SystemdUserUnitArgs) { a.Enabled = ptr(false) }},
+				{field: "started", mutate: func(a *SystemdUserUnitArgs) { a.Started = ptr(false) }},
+				{field: "mode", mutate: func(a *SystemdUserUnitArgs) { a.Mode = ptr("0600") }},
+			},
+		},
 		replaceCase[SystemdInstanceArgs, SystemdInstanceState]{
 			typ: "SystemdInstance", diff: SystemdInstance{}.Diff, dbr: true,
 			args:  func() SystemdInstanceArgs { return SystemdInstanceArgs{Template: "garage-offsite", Instance: "hourly"} },
