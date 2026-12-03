@@ -24,7 +24,11 @@ const debianShellImage = "pulumi-homelab-provider-shell:debian13"
 type dockerRunner struct{ id string }
 
 func (d dockerRunner) Run(ctx context.Context, command string, stdin []byte) ([]byte, []byte, int, error) {
-	cmd := exec.CommandContext(ctx, "docker", "exec", "-i", "-u", "chris", d.id, "sh", "-c", command)
+	return d.runAs(ctx, "chris", command, stdin)
+}
+
+func (d dockerRunner) runAs(ctx context.Context, user, command string, stdin []byte) ([]byte, []byte, int, error) {
+	cmd := exec.CommandContext(ctx, "docker", "exec", "-i", "-u", user, d.id, "sh", "-c", command)
 	var out, errb bytes.Buffer
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(stdin), &out, &errb
 	err := cmd.Run()

@@ -14,6 +14,14 @@ import (
 	"github.com/pulumi/pulumi/sdk/v3/go/property"
 )
 
+// This fixture runs the provider directly as root, matching escalation=none.
+// The general shell fixture runs as chris, who does not exist in this image.
+type createOnlyRootRunner struct{ dockerRunner }
+
+func (d createOnlyRootRunner) Run(ctx context.Context, command string, stdin []byte) ([]byte, []byte, int, error) {
+	return d.runAs(ctx, "0", command, stdin)
+}
+
 func createOnlySystemd(t *testing.T) (lifecycleServer, func(string) string) {
 	t.Helper()
 	const image = "pulumi-homelab-create-only:debian13"
@@ -26,7 +34,7 @@ func createOnlySystemd(t *testing.T) (lifecycleServer, func(string) string) {
 	if err != nil {
 		t.Fatalf("docker run: %v\n%s", err, out)
 	}
-	d := dockerRunner{id: strings.TrimSpace(string(out))}
+	d := createOnlyRootRunner{dockerRunner{id: strings.TrimSpace(string(out))}}
 	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", d.id).Run() })
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
