@@ -1,1 +1,1 @@
-Add create-only provisioning for personal home directories, files, links, accounts, archives, official installers, and systemd user services. Existing entries are retained through updates and record deletion. SSH tunnels can mount homes read-only and require pinned host keys.
+- Add create-only provisioning for personal home directories, files, links, accounts, archives, official installers, and systemd user services. Existing entries are retained through updates and record deletion. SSH tunnels can mount homes read-only and require pinned host keys.
