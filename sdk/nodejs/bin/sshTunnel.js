@@ -58,6 +58,7 @@ class SshTunnel extends pulumi.CustomResource {
             resourceInputs["forwards"] = args ? args.forwards : undefined;
             resourceInputs["identity"] = args ? args.identity : undefined;
             resourceInputs["port"] = (_b = (args ? args.port : undefined)) !== null && _b !== void 0 ? _b : 22;
+            resourceInputs["readOnlyHome"] = args ? args.readOnlyHome : undefined;
             resourceInputs["restartSec"] = (_c = (args ? args.restartSec : undefined)) !== null && _c !== void 0 ? _c : 10;
             resourceInputs["runAs"] = args ? args.runAs : undefined;
             resourceInputs["to"] = args ? args.to : undefined;
@@ -75,6 +76,7 @@ class SshTunnel extends pulumi.CustomResource {
             resourceInputs["forwards"] = undefined /*out*/;
             resourceInputs["identity"] = undefined /*out*/;
             resourceInputs["port"] = undefined /*out*/;
+            resourceInputs["readOnlyHome"] = undefined /*out*/;
             resourceInputs["restartSec"] = undefined /*out*/;
             resourceInputs["restarts"] = undefined /*out*/;
             resourceInputs["runAs"] = undefined /*out*/;

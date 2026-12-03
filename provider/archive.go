@@ -27,6 +27,7 @@ type Archive struct{}
 
 // ArchiveArgs are the inputs of an Archive.
 type ArchiveArgs struct {
+	CreateOnly     *bool   `pulumi:"createOnly,optional"`
 	Name           string  `pulumi:"name"`
 	URL            *string `pulumi:"url"`
 	Sha256         *string `pulumi:"sha256"`
@@ -44,6 +45,7 @@ type ArchiveArgs struct {
 
 // ArchiveState is what is kept in state: the settled arguments and what the machine said.
 type ArchiveState struct {
+	CreateOnly     *bool   `pulumi:"createOnly,optional"`
 	Name           string  `pulumi:"name"`
 	URL            *string `pulumi:"url,optional"`
 	Sha256         *string `pulumi:"sha256,optional"`
@@ -63,6 +65,7 @@ type ArchiveState struct {
 }
 
 func (a *ArchiveArgs) Annotate(an infer.Annotator) {
+	an.Describe(&a.CreateOnly, "Seed missing entries and preserve existing entries, including on deletion. Defaults to false.")
 	an.Describe(&a.Name, "What it is, for the id and for messages.")
 	an.Describe(&a.URL, "Where the archive is.")
 	an.Describe(&a.Sha256, "SHA-256 of the archive, and not optional. A checksum nobody set is a checksum nobody checked.")
@@ -469,6 +472,9 @@ func (Archive) Check(ctx context.Context, req infer.CheckRequest) (infer.CheckRe
 // Create installs it, or adopts what is already there: on a first apply an install that is present
 // is left exactly as it is.
 func (Archive) Create(ctx context.Context, req infer.CreateRequest[ArchiveArgs]) (infer.CreateResponse[ArchiveState], error) {
+	if deref(req.Inputs.CreateOnly) {
+		return createOnlyArchive(ctx, req.Inputs, req.DryRun)
+	}
 	if req.DryRun {
 		wanted, err := resolveArchiveArgs(req.Inputs)
 		if err != nil {
@@ -490,6 +496,9 @@ func (Archive) Create(ctx context.Context, req infer.CreateRequest[ArchiveArgs])
 // Read asks the machine; nothing there and Pulumi forgets it, so the next up installs it back.
 // Installed, owner, group and version always come from the machine.
 func (Archive) Read(ctx context.Context, req infer.ReadRequest[ArchiveArgs, ArchiveState]) (infer.ReadResponse[ArchiveArgs, ArchiveState], error) {
+	if createOnlyRead(req.ID, req.Inputs.CreateOnly, req.State.CreateOnly) {
+		return readOnlyArchive(ctx, req)
+	}
 	m, err := machineFrom(ctx)
 	if err != nil {
 		return infer.ReadResponse[ArchiveArgs, ArchiveState]{}, err
@@ -534,6 +543,13 @@ func (Archive) Read(ctx context.Context, req infer.ReadRequest[ArchiveArgs, Arch
 
 // Update settles against the previous source, so only a changed source refetches.
 func (Archive) Update(ctx context.Context, req infer.UpdateRequest[ArchiveArgs, ArchiveState]) (infer.UpdateResponse[ArchiveState], error) {
+	if deref(req.Inputs.CreateOnly) || deref(req.State.CreateOnly) {
+		if err := keepCreateOnly(req.Inputs.CreateOnly); err != nil {
+			return infer.UpdateResponse[ArchiveState]{}, err
+		}
+		result, err := createOnlyArchive(ctx, req.Inputs, req.DryRun)
+		return infer.UpdateResponse[ArchiveState]{Output: result.Output}, err
+	}
 	args := req.Inputs
 	args.Name = req.ID
 	if req.DryRun {
@@ -567,7 +583,10 @@ func (Archive) Update(ctx context.Context, req infer.UpdateRequest[ArchiveArgs, 
 
 // Diff: gone is the drift this acts on, a version that moved on is not drift at all. A stricter
 // read is a change; a wrong owner is a chown; a different prefix is a different install.
-func (Archive) Diff(_ context.Context, req infer.DiffRequest[ArchiveArgs, ArchiveState]) (p.DiffResponse, error) {
+func (Archive) Diff(ctx context.Context, req infer.DiffRequest[ArchiveArgs, ArchiveState]) (p.DiffResponse, error) {
+	if deref(req.Inputs.CreateOnly) || deref(req.State.CreateOnly) {
+		return diffOnlyArchive(ctx, req)
+	}
 	wanted, err := resolveArchiveArgs(req.Inputs)
 	if err != nil {
 		return p.DiffResponse{}, err
@@ -628,6 +647,9 @@ fi`
 
 // Delete leaves a prefix adopted during Create or Read in place.
 func (Archive) Delete(ctx context.Context, req infer.DeleteRequest[ArchiveState]) (infer.DeleteResponse, error) {
+	if createOnlyRead(req.ID, nil, req.State.CreateOnly) {
+		return infer.DeleteResponse{}, nil
+	}
 	if deref(req.State.CreatedTree) == "" {
 		target := req.State.Prefix
 		if target == "" {

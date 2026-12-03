@@ -16,7 +16,8 @@ import (
 type Archive struct {
 	pulumi.CustomResourceState
 
-	Binary pulumi.StringPtrOutput `pulumi:"binary"`
+	Binary     pulumi.StringPtrOutput `pulumi:"binary"`
+	CreateOnly pulumi.BoolPtrOutput   `pulumi:"createOnly"`
 	// Identity of the tree unpacked by the provider, used to guard deletion and reinstall.
 	CreatedTree   pulumi.StringPtrOutput `pulumi:"createdTree"`
 	Format        pulumi.StringPtrOutput `pulumi:"format"`
@@ -92,6 +93,8 @@ func (ArchiveState) ElementType() reflect.Type {
 type archiveArgs struct {
 	// Something under the install that has to exist and be executable for it to count as installed. A relative path is taken from link when there is one and prefix otherwise.
 	Binary *string `pulumi:"binary"`
+	// Seed missing entries and preserve existing entries, including on deletion. Defaults to false.
+	CreateOnly *bool `pulumi:"createOnly"`
 	// tar.gz, tar.xz, tar.bz2 or zip. Inferred from the url when not given.
 	Format *string `pulumi:"format"`
 	// The group on the unpacked tree. Defaults to root.
@@ -122,6 +125,8 @@ type archiveArgs struct {
 type ArchiveArgs struct {
 	// Something under the install that has to exist and be executable for it to count as installed. A relative path is taken from link when there is one and prefix otherwise.
 	Binary pulumi.StringPtrInput
+	// Seed missing entries and preserve existing entries, including on deletion. Defaults to false.
+	CreateOnly pulumi.BoolPtrInput
 	// tar.gz, tar.xz, tar.bz2 or zip. Inferred from the url when not given.
 	Format pulumi.StringPtrInput
 	// The group on the unpacked tree. Defaults to root.
@@ -187,6 +192,10 @@ func (o ArchiveOutput) ToArchiveOutputWithContext(ctx context.Context) ArchiveOu
 
 func (o ArchiveOutput) Binary() pulumi.StringPtrOutput {
 	return o.ApplyT(func(v *Archive) pulumi.StringPtrOutput { return v.Binary }).(pulumi.StringPtrOutput)
+}
+
+func (o ArchiveOutput) CreateOnly() pulumi.BoolPtrOutput {
+	return o.ApplyT(func(v *Archive) pulumi.BoolPtrOutput { return v.CreateOnly }).(pulumi.BoolPtrOutput)
 }
 
 // Identity of the tree unpacked by the provider, used to guard deletion and reinstall.

@@ -16,7 +16,8 @@ import (
 type Directory struct {
 	pulumi.CustomResourceState
 
-	Group pulumi.StringOutput `pulumi:"group"`
+	CreateOnly pulumi.BoolPtrOutput `pulumi:"createOnly"`
+	Group      pulumi.StringOutput  `pulumi:"group"`
 	// The four-digit mode, special bits and all: the shape stat answers in.
 	Mode   pulumi.StringOutput  `pulumi:"mode"`
 	Owner  pulumi.StringOutput  `pulumi:"owner"`
@@ -77,6 +78,8 @@ func (DirectoryState) ElementType() reflect.Type {
 }
 
 type directoryArgs struct {
+	// Seed missing entries and preserve existing entries, including on deletion. Defaults to false.
+	CreateOnly *bool `pulumi:"createOnly"`
 	// The owning group.
 	Group *string `pulumi:"group"`
 	// Octal, as it is written everywhere else: '0755'. Four digits are accepted and mean what they always have; a non-zero leading digit beside setgid or sticky is refused, because that is two answers to one question.
@@ -93,6 +96,8 @@ type directoryArgs struct {
 
 // The set of arguments for constructing a Directory resource.
 type DirectoryArgs struct {
+	// Seed missing entries and preserve existing entries, including on deletion. Defaults to false.
+	CreateOnly pulumi.BoolPtrInput
 	// The owning group.
 	Group pulumi.StringPtrInput
 	// Octal, as it is written everywhere else: '0755'. Four digits are accepted and mean what they always have; a non-zero leading digit beside setgid or sticky is refused, because that is two answers to one question.
@@ -142,6 +147,10 @@ func (o DirectoryOutput) ToDirectoryOutput() DirectoryOutput {
 
 func (o DirectoryOutput) ToDirectoryOutputWithContext(ctx context.Context) DirectoryOutput {
 	return o
+}
+
+func (o DirectoryOutput) CreateOnly() pulumi.BoolPtrOutput {
+	return o.ApplyT(func(v *Directory) pulumi.BoolPtrOutput { return v.CreateOnly }).(pulumi.BoolPtrOutput)
 }
 
 func (o DirectoryOutput) Group() pulumi.StringOutput {

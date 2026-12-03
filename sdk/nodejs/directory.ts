@@ -34,6 +34,7 @@ export class Directory extends pulumi.CustomResource {
         return obj['__pulumiType'] === Directory.__pulumiType;
     }
 
+    public readonly createOnly!: pulumi.Output<boolean | undefined>;
     public readonly group!: pulumi.Output<string>;
     /**
      * The four-digit mode, special bits and all: the shape stat answers in.
@@ -58,6 +59,7 @@ export class Directory extends pulumi.CustomResource {
             if ((!args || args.path === undefined) && !opts.urn) {
                 throw new Error("Missing required property 'path'");
             }
+            resourceInputs["createOnly"] = args ? args.createOnly : undefined;
             resourceInputs["group"] = (args ? args.group : undefined) ?? "root";
             resourceInputs["mode"] = (args ? args.mode : undefined) ?? "0755";
             resourceInputs["owner"] = (args ? args.owner : undefined) ?? "root";
@@ -65,6 +67,7 @@ export class Directory extends pulumi.CustomResource {
             resourceInputs["setgid"] = args ? args.setgid : undefined;
             resourceInputs["sticky"] = args ? args.sticky : undefined;
         } else {
+            resourceInputs["createOnly"] = undefined /*out*/;
             resourceInputs["group"] = undefined /*out*/;
             resourceInputs["mode"] = undefined /*out*/;
             resourceInputs["owner"] = undefined /*out*/;
@@ -81,6 +84,10 @@ export class Directory extends pulumi.CustomResource {
  * The set of arguments for constructing a Directory resource.
  */
 export interface DirectoryArgs {
+    /**
+     * Seed missing entries and preserve existing entries, including on deletion. Defaults to false.
+     */
+    createOnly?: pulumi.Input<boolean>;
     /**
      * The owning group.
      */

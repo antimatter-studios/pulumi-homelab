@@ -16,7 +16,8 @@ import (
 type SystemdUserUnit struct {
 	pulumi.CustomResourceState
 
-	Enabled pulumi.BoolOutput `pulumi:"enabled"`
+	CreateOnly pulumi.BoolPtrOutput `pulumi:"createOnly"`
+	Enabled    pulumi.BoolOutput    `pulumi:"enabled"`
 	// Whether the account's systemd runs without a login.
 	Linger pulumi.BoolOutput   `pulumi:"linger"`
 	Mode   pulumi.StringOutput `pulumi:"mode"`
@@ -81,6 +82,8 @@ func (SystemdUserUnitState) ElementType() reflect.Type {
 }
 
 type systemdUserUnitArgs struct {
+	// Preserve an existing entry and leave it in place on deletion. Defaults to false.
+	CreateOnly *bool `pulumi:"createOnly"`
 	// Whether it starts at boot. On by default.
 	Enabled *bool `pulumi:"enabled"`
 	// The unit file's mode, 0644 by default.
@@ -97,6 +100,8 @@ type systemdUserUnitArgs struct {
 
 // The set of arguments for constructing a SystemdUserUnit resource.
 type SystemdUserUnitArgs struct {
+	// Preserve an existing entry and leave it in place on deletion. Defaults to false.
+	CreateOnly pulumi.BoolPtrInput
 	// Whether it starts at boot. On by default.
 	Enabled pulumi.BoolPtrInput
 	// The unit file's mode, 0644 by default.
@@ -146,6 +151,10 @@ func (o SystemdUserUnitOutput) ToSystemdUserUnitOutput() SystemdUserUnitOutput {
 
 func (o SystemdUserUnitOutput) ToSystemdUserUnitOutputWithContext(ctx context.Context) SystemdUserUnitOutput {
 	return o
+}
+
+func (o SystemdUserUnitOutput) CreateOnly() pulumi.BoolPtrOutput {
+	return o.ApplyT(func(v *SystemdUserUnit) pulumi.BoolPtrOutput { return v.CreateOnly }).(pulumi.BoolPtrOutput)
 }
 
 func (o SystemdUserUnitOutput) Enabled() pulumi.BoolOutput {

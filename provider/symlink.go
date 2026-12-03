@@ -23,6 +23,7 @@ type Symlink struct{}
 
 // SymlinkArgs are the inputs of a Symlink.
 type SymlinkArgs struct {
+	CreateOnly           *bool  `pulumi:"createOnly,optional"`
 	Path                 string `pulumi:"path"`
 	Target               string `pulumi:"target"`
 	AcceptLauncherScript *bool  `pulumi:"acceptLauncherScript,optional"`
@@ -30,12 +31,14 @@ type SymlinkArgs struct {
 
 // SymlinkState is what is kept in state.
 type SymlinkState struct {
+	CreateOnly           *bool  `pulumi:"createOnly,optional"`
 	Path                 string `pulumi:"path"`
 	Target               string `pulumi:"target"`
 	AcceptLauncherScript *bool  `pulumi:"acceptLauncherScript,optional"`
 }
 
 func (s *SymlinkArgs) Annotate(a infer.Annotator) {
+	a.Describe(&s.CreateOnly, "Seed missing entries and preserve existing entries, including on deletion. Defaults to false.")
 	a.Describe(&s.Path, "Where the link itself lives.")
 	a.Describe(&s.Target, "What it points at. Not required to exist: a link to a mount point that is not up yet is normal.")
 	a.Describe(&s.AcceptLauncherScript, "Accept a launcher script in place of the link: a small `#!/bin/sh` file whose job is to "+
@@ -181,6 +184,9 @@ func symlinkStateOf(args SymlinkArgs) SymlinkState {
 
 // Create links the path, adopting a link that already points where it should.
 func (Symlink) Create(ctx context.Context, req infer.CreateRequest[SymlinkArgs]) (infer.CreateResponse[SymlinkState], error) {
+	if deref(req.Inputs.CreateOnly) {
+		return createOnlySymlink(ctx, req.Inputs, req.DryRun)
+	}
 	if req.DryRun {
 		return infer.CreateResponse[SymlinkState]{ID: req.Inputs.Path, Output: symlinkStateOf(req.Inputs)}, nil
 	}
@@ -197,6 +203,9 @@ func (Symlink) Create(ctx context.Context, req infer.CreateRequest[SymlinkArgs])
 // Read reports the link's target; a link gone from the machine is forgotten, and something real in
 // its place is an error. On import, the inputs are what the machine says.
 func (Symlink) Read(ctx context.Context, req infer.ReadRequest[SymlinkArgs, SymlinkState]) (infer.ReadResponse[SymlinkArgs, SymlinkState], error) {
+	if createOnlyRead(req.ID, req.Inputs.CreateOnly, req.State.CreateOnly) {
+		return readOnlySymlink(ctx, req)
+	}
 	m, err := machineFrom(ctx)
 	if err != nil {
 		return infer.ReadResponse[SymlinkArgs, SymlinkState]{}, err
@@ -234,6 +243,13 @@ func (Symlink) Read(ctx context.Context, req infer.ReadRequest[SymlinkArgs, Syml
 
 // Update relinks under the id; a path change is a replacement, never an update.
 func (Symlink) Update(ctx context.Context, req infer.UpdateRequest[SymlinkArgs, SymlinkState]) (infer.UpdateResponse[SymlinkState], error) {
+	if deref(req.Inputs.CreateOnly) || deref(req.State.CreateOnly) {
+		if err := keepCreateOnly(req.Inputs.CreateOnly); err != nil {
+			return infer.UpdateResponse[SymlinkState]{}, err
+		}
+		result, err := createOnlySymlink(ctx, req.Inputs, req.DryRun)
+		return infer.UpdateResponse[SymlinkState]{Output: result.Output}, err
+	}
 	wanted := req.Inputs
 	wanted.Path = req.ID
 	if req.DryRun {
@@ -250,7 +266,10 @@ func (Symlink) Update(ctx context.Context, req infer.UpdateRequest[SymlinkArgs, 
 }
 
 // Diff: a new target is an update; a new path replaces, deleting the old link first.
-func (Symlink) Diff(_ context.Context, req infer.DiffRequest[SymlinkArgs, SymlinkState]) (p.DiffResponse, error) {
+func (Symlink) Diff(ctx context.Context, req infer.DiffRequest[SymlinkArgs, SymlinkState]) (p.DiffResponse, error) {
+	if deref(req.Inputs.CreateOnly) || deref(req.State.CreateOnly) {
+		return diffOnlySymlink(ctx, req)
+	}
 	resp := p.DiffResponse{DeleteBeforeReplace: true, DetailedDiff: map[string]p.PropertyDiff{}}
 	if req.State.Target != req.Inputs.Target {
 		resp.DetailedDiff["target"] = p.PropertyDiff{Kind: p.Update}
@@ -304,6 +323,9 @@ exit 10`
 // Delete removes the path only while it is still a link: if something replaced it with a real
 // directory since the last deployment, removing the resource must not be what deletes it.
 func (Symlink) Delete(ctx context.Context, req infer.DeleteRequest[SymlinkState]) (infer.DeleteResponse, error) {
+	if createOnlyRead(req.ID, nil, req.State.CreateOnly) {
+		return infer.DeleteResponse{}, nil
+	}
 	m, err := machineFrom(ctx)
 	if err != nil {
 		return infer.DeleteResponse{}, err

@@ -36,6 +36,7 @@ export class User extends pulumi.CustomResource {
 
     public readonly allowGroupRemoval!: pulumi.Output<boolean>;
     public readonly createHome!: pulumi.Output<boolean>;
+    public readonly createOnly!: pulumi.Output<boolean | undefined>;
     public readonly group!: pulumi.Output<string | undefined>;
     public readonly groups!: pulumi.Output<string[]>;
     public readonly home!: pulumi.Output<string>;
@@ -62,6 +63,7 @@ export class User extends pulumi.CustomResource {
             }
             resourceInputs["allowGroupRemoval"] = args ? args.allowGroupRemoval : undefined;
             resourceInputs["createHome"] = args ? args.createHome : undefined;
+            resourceInputs["createOnly"] = args ? args.createOnly : undefined;
             resourceInputs["group"] = args ? args.group : undefined;
             resourceInputs["groups"] = args ? args.groups : undefined;
             resourceInputs["home"] = args ? args.home : undefined;
@@ -71,6 +73,7 @@ export class User extends pulumi.CustomResource {
         } else {
             resourceInputs["allowGroupRemoval"] = undefined /*out*/;
             resourceInputs["createHome"] = undefined /*out*/;
+            resourceInputs["createOnly"] = undefined /*out*/;
             resourceInputs["group"] = undefined /*out*/;
             resourceInputs["groups"] = undefined /*out*/;
             resourceInputs["home"] = undefined /*out*/;
@@ -95,6 +98,10 @@ export interface UserArgs {
      * Whether a home directory is made. On by default.
      */
     createHome?: pulumi.Input<boolean>;
+    /**
+     * Preserve an existing entry and leave it in place on deletion. Defaults to false.
+     */
+    createOnly?: pulumi.Input<boolean>;
     /**
      * The primary group's name, which must already exist. Left out, useradd makes a group named after the account.
      */

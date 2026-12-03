@@ -18,6 +18,7 @@ type User struct {
 
 	AllowGroupRemoval pulumi.BoolOutput        `pulumi:"allowGroupRemoval"`
 	CreateHome        pulumi.BoolOutput        `pulumi:"createHome"`
+	CreateOnly        pulumi.BoolPtrOutput     `pulumi:"createOnly"`
 	Group             pulumi.StringPtrOutput   `pulumi:"group"`
 	Groups            pulumi.StringArrayOutput `pulumi:"groups"`
 	Home              pulumi.StringOutput      `pulumi:"home"`
@@ -76,6 +77,8 @@ type userArgs struct {
 	AllowGroupRemoval *bool `pulumi:"allowGroupRemoval"`
 	// Whether a home directory is made. On by default.
 	CreateHome *bool `pulumi:"createHome"`
+	// Preserve an existing entry and leave it in place on deletion. Defaults to false.
+	CreateOnly *bool `pulumi:"createOnly"`
 	// The primary group's name, which must already exist. Left out, useradd makes a group named after the account.
 	Group *string `pulumi:"group"`
 	// Groups it belongs to besides its own. This is the whole list, not additions to it.
@@ -96,6 +99,8 @@ type UserArgs struct {
 	AllowGroupRemoval pulumi.BoolPtrInput
 	// Whether a home directory is made. On by default.
 	CreateHome pulumi.BoolPtrInput
+	// Preserve an existing entry and leave it in place on deletion. Defaults to false.
+	CreateOnly pulumi.BoolPtrInput
 	// The primary group's name, which must already exist. Left out, useradd makes a group named after the account.
 	Group pulumi.StringPtrInput
 	// Groups it belongs to besides its own. This is the whole list, not additions to it.
@@ -153,6 +158,10 @@ func (o UserOutput) AllowGroupRemoval() pulumi.BoolOutput {
 
 func (o UserOutput) CreateHome() pulumi.BoolOutput {
 	return o.ApplyT(func(v *User) pulumi.BoolOutput { return v.CreateHome }).(pulumi.BoolOutput)
+}
+
+func (o UserOutput) CreateOnly() pulumi.BoolPtrOutput {
+	return o.ApplyT(func(v *User) pulumi.BoolPtrOutput { return v.CreateOnly }).(pulumi.BoolPtrOutput)
 }
 
 func (o UserOutput) Group() pulumi.StringPtrOutput {

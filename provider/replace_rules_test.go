@@ -187,6 +187,7 @@ func replaceCases() []replaceRules {
 				return r.state(probe{Owner: r.Owner, Group: r.Group})
 			},
 			rows: []replaceRow[ArchiveArgs]{
+				{field: "createOnly", mutate: func(a *ArchiveArgs) { a.CreateOnly = ptr(false) }},
 				{field: "name", mutate: func(a *ArchiveArgs) { a.Name = "other" }},
 				{field: "url", mutate: func(a *ArchiveArgs) { a.URL = ptr("https://y/tool.tar.gz") }},
 				{field: "sha256", mutate: func(a *ArchiveArgs) { a.Sha256 = ptr("bb") }},
@@ -211,6 +212,7 @@ func replaceCases() []replaceRules {
 				return OfficialInstallState{Account: a.Account, Home: a.Home, Installer: a.Installer, Bin: a.Bin}
 			}),
 			rows: []replaceRow[OfficialInstallArgs]{
+				{field: "createOnly", mutate: func(a *OfficialInstallArgs) { a.CreateOnly = ptr(false) }},
 				{field: "account", mutate: func(a *OfficialInstallArgs) { a.Account = "chris" }, replaces: []string{"account", "bin"}},
 				{field: "home", mutate: func(a *OfficialInstallArgs) { a.Home = ptr("/srv/t3code") }},
 				{field: "installer", mutate: func(a *OfficialInstallArgs) { a.Installer = ptr("https://y/install.sh") }},
@@ -324,6 +326,7 @@ func replaceCases() []replaceRules {
 				return SshTunnelState{To: r.To, Unit: r.Unit, File: tunnelUnit(r), Active: true, Running: r.Forwards}
 			},
 			rows: []replaceRow[SshTunnelArgs]{
+				{field: "readOnlyHome", mutate: func(a *SshTunnelArgs) { a.ReadOnlyHome = ptr(true) }},
 				{field: "to", mutate: func(a *SshTunnelArgs) { a.To = "admin@s3.example.com" }, replaces: []string{"to", "unit"}},
 				{field: "port", mutate: func(a *SshTunnelArgs) { a.Port = ptr(2222) }},
 				{field: "identity", mutate: func(a *SshTunnelArgs) { a.Identity = "/home/chris/.ssh/other" }},
@@ -341,6 +344,7 @@ func replaceCases() []replaceRules {
 			args:  func() SymlinkArgs { return SymlinkArgs{Path: "/usr/local/bin/t3", Target: "/opt/t3/bin/t3"} },
 			state: stateOf(func(a SymlinkArgs) SymlinkState { return SymlinkState{Path: a.Path, Target: a.Target} }),
 			rows: []replaceRow[SymlinkArgs]{
+				{field: "createOnly", mutate: func(a *SymlinkArgs) { a.CreateOnly = ptr(false) }},
 				{field: "path", mutate: func(a *SymlinkArgs) { a.Path = "/usr/local/bin/other" }, replaces: []string{"path"}},
 				{field: "target", mutate: func(a *SymlinkArgs) { a.Target = "/opt/other" }},
 				{field: "acceptLauncherScript", mutate: func(a *SymlinkArgs) { a.AcceptLauncherScript = ptr(true) }},
@@ -357,6 +361,7 @@ func replaceCases() []replaceRules {
 				return s
 			},
 			rows: []replaceRow[DirectoryArgs]{
+				{field: "createOnly", mutate: func(a *DirectoryArgs) { a.CreateOnly = ptr(false) }},
 				{field: "path", mutate: func(a *DirectoryArgs) { a.Path = "/srv/other" }, replaces: []string{"path"}},
 				{field: "mode", mutate: func(a *DirectoryArgs) { a.Mode = ptr("0700") }},
 				{field: "owner", mutate: func(a *DirectoryArgs) { a.Owner = ptr("chris") }},
@@ -382,6 +387,7 @@ func replaceCases() []replaceRules {
 				return UserState{Name: a.Name, Shell: a.Shell, Home: "/home/" + a.Name}
 			}),
 			rows: []replaceRow[UserArgs]{
+				{field: "createOnly", mutate: func(a *UserArgs) { a.CreateOnly = ptr(false) }},
 				{field: "name", mutate: func(a *UserArgs) { a.Name = "codex" }, replaces: []string{"name"}},
 				{field: "shell", mutate: func(a *UserArgs) { a.Shell = "/bin/sh" }},
 				{field: "home", mutate: func(a *UserArgs) { a.Home = ptr("/srv/t3code") }},
@@ -494,6 +500,7 @@ func replaceCases() []replaceRules {
 			},
 			state: stateOf(userUnitWanted),
 			rows: []replaceRow[SystemdUserUnitArgs]{
+				{field: "createOnly", mutate: func(a *SystemdUserUnitArgs) { a.CreateOnly = ptr(false) }},
 				{field: "user", mutate: func(a *SystemdUserUnitArgs) { a.User = "other" }, replaces: []string{"user"}},
 				{field: "name", mutate: func(a *SystemdUserUnitArgs) { a.Name = "other" }, replaces: []string{"name"}},
 				{field: "unit", mutate: func(a *SystemdUserUnitArgs) { a.Unit = "[Service]\nNice=5\n" }},
@@ -645,6 +652,7 @@ func replaceCases() []replaceRules {
 					ReloadSystemd: ptr(w.reloadSystemd), Digest: digestOf([]byte(w.content))}
 			}),
 			rows: []replaceRow[ManagedFileArgs]{
+				{field: "createOnly", mutate: func(a *ManagedFileArgs) { a.CreateOnly = ptr(false) }},
 				{field: "path", mutate: func(a *ManagedFileArgs) { a.Path = "/etc/issue" }, replaces: []string{"path"}},
 				{field: "content", mutate: func(a *ManagedFileArgs) { a.Content = "bye\n" }},
 				{field: "mode", mutate: func(a *ManagedFileArgs) { a.Mode = ptr("0600") }},

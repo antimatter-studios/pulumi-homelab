@@ -17,6 +17,7 @@ export declare class SystemdUserUnit extends pulumi.CustomResource {
      * when multiple copies of the Pulumi SDK have been loaded into the same process.
      */
     static isInstance(obj: any): obj is SystemdUserUnit;
+    readonly createOnly: pulumi.Output<boolean | undefined>;
     readonly enabled: pulumi.Output<boolean>;
     /**
      * Whether the account's systemd runs without a login.
@@ -52,6 +53,10 @@ export declare class SystemdUserUnit extends pulumi.CustomResource {
  * The set of arguments for constructing a SystemdUserUnit resource.
  */
 export interface SystemdUserUnitArgs {
+    /**
+     * Preserve an existing entry and leave it in place on deletion. Defaults to false.
+     */
+    createOnly?: pulumi.Input<boolean>;
     /**
      * Whether it starts at boot. On by default.
      */

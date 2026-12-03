@@ -54,6 +54,7 @@ class Archive extends pulumi.CustomResource {
                 throw new Error("Missing required property 'url'");
             }
             resourceInputs["binary"] = args ? args.binary : undefined;
+            resourceInputs["createOnly"] = args ? args.createOnly : undefined;
             resourceInputs["format"] = args ? args.format : undefined;
             resourceInputs["group"] = args ? args.group : undefined;
             resourceInputs["healthCommand"] = args ? args.healthCommand : undefined;
@@ -72,6 +73,7 @@ class Archive extends pulumi.CustomResource {
         }
         else {
             resourceInputs["binary"] = undefined /*out*/;
+            resourceInputs["createOnly"] = undefined /*out*/;
             resourceInputs["createdTree"] = undefined /*out*/;
             resourceInputs["format"] = undefined /*out*/;
             resourceInputs["group"] = undefined /*out*/;

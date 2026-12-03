@@ -35,6 +35,7 @@ export class Archive extends pulumi.CustomResource {
     }
 
     public readonly binary!: pulumi.Output<string | undefined>;
+    public readonly createOnly!: pulumi.Output<boolean | undefined>;
     /**
      * Identity of the tree unpacked by the provider, used to guard deletion and reinstall.
      */
@@ -87,6 +88,7 @@ export class Archive extends pulumi.CustomResource {
                 throw new Error("Missing required property 'url'");
             }
             resourceInputs["binary"] = args ? args.binary : undefined;
+            resourceInputs["createOnly"] = args ? args.createOnly : undefined;
             resourceInputs["format"] = args ? args.format : undefined;
             resourceInputs["group"] = args ? args.group : undefined;
             resourceInputs["healthCommand"] = args ? args.healthCommand : undefined;
@@ -104,6 +106,7 @@ export class Archive extends pulumi.CustomResource {
             resourceInputs["version"] = undefined /*out*/;
         } else {
             resourceInputs["binary"] = undefined /*out*/;
+            resourceInputs["createOnly"] = undefined /*out*/;
             resourceInputs["createdTree"] = undefined /*out*/;
             resourceInputs["format"] = undefined /*out*/;
             resourceInputs["group"] = undefined /*out*/;
@@ -133,6 +136,10 @@ export interface ArchiveArgs {
      * Something under the install that has to exist and be executable for it to count as installed. A relative path is taken from link when there is one and prefix otherwise.
      */
     binary?: pulumi.Input<string>;
+    /**
+     * Seed missing entries and preserve existing entries, including on deletion. Defaults to false.
+     */
+    createOnly?: pulumi.Input<boolean>;
     /**
      * tar.gz, tar.xz, tar.bz2 or zip. Inferred from the url when not given.
      */

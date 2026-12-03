@@ -18,6 +18,7 @@ export declare class Archive extends pulumi.CustomResource {
      */
     static isInstance(obj: any): obj is Archive;
     readonly binary: pulumi.Output<string | undefined>;
+    readonly createOnly: pulumi.Output<boolean | undefined>;
     /**
      * Identity of the tree unpacked by the provider, used to guard deletion and reinstall.
      */
@@ -62,6 +63,10 @@ export interface ArchiveArgs {
      * Something under the install that has to exist and be executable for it to count as installed. A relative path is taken from link when there is one and prefix otherwise.
      */
     binary?: pulumi.Input<string>;
+    /**
+     * Seed missing entries and preserve existing entries, including on deletion. Defaults to false.
+     */
+    createOnly?: pulumi.Input<boolean>;
     /**
      * tar.gz, tar.xz, tar.bz2 or zip. Inferred from the url when not given.
      */

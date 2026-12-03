@@ -23,23 +23,25 @@ type Directory struct{}
 
 // DirectoryArgs are the inputs of a Directory.
 type DirectoryArgs struct {
-	Path   string  `pulumi:"path"`
-	Mode   *string `pulumi:"mode,optional"`
-	Owner  *string `pulumi:"owner,optional"`
-	Group  *string `pulumi:"group,optional"`
-	Setgid *bool   `pulumi:"setgid,optional"`
-	Sticky *bool   `pulumi:"sticky,optional"`
+	CreateOnly *bool   `pulumi:"createOnly,optional"`
+	Path       string  `pulumi:"path"`
+	Mode       *string `pulumi:"mode,optional"`
+	Owner      *string `pulumi:"owner,optional"`
+	Group      *string `pulumi:"group,optional"`
+	Setgid     *bool   `pulumi:"setgid,optional"`
+	Sticky     *bool   `pulumi:"sticky,optional"`
 }
 
 // DirectoryState is what is kept in state: the four-digit mode, special bits and all, in the
 // shape stat answers in.
 type DirectoryState struct {
-	Path   string `pulumi:"path"`
-	Mode   string `pulumi:"mode"`
-	Owner  string `pulumi:"owner"`
-	Group  string `pulumi:"group"`
-	Setgid *bool  `pulumi:"setgid,optional"`
-	Sticky *bool  `pulumi:"sticky,optional"`
+	CreateOnly *bool  `pulumi:"createOnly,optional"`
+	Path       string `pulumi:"path"`
+	Mode       string `pulumi:"mode"`
+	Owner      string `pulumi:"owner"`
+	Group      string `pulumi:"group"`
+	Setgid     *bool  `pulumi:"setgid,optional"`
+	Sticky     *bool  `pulumi:"sticky,optional"`
 }
 
 const (
@@ -49,6 +51,7 @@ const (
 )
 
 func (d *DirectoryArgs) Annotate(a infer.Annotator) {
+	a.Describe(&d.CreateOnly, "Seed missing entries and preserve existing entries, including on deletion. Defaults to false.")
 	a.Describe(&d.Path, "The directory. Its parents are made as needed and never removed.")
 	a.Describe(&d.Mode, "Octal, as it is written everywhere else: '0755'. Four digits are accepted and mean what they always "+
 		"have; a non-zero leading digit beside setgid or sticky is refused, because that is two answers to one question.")
@@ -168,6 +171,9 @@ func (Directory) Check(ctx context.Context, req infer.CheckRequest) (infer.Check
 
 // Create makes the directory, with its parents, and settles its mode and ownership.
 func (Directory) Create(ctx context.Context, req infer.CreateRequest[DirectoryArgs]) (infer.CreateResponse[DirectoryState], error) {
+	if deref(req.Inputs.CreateOnly) {
+		return createOnlyDirectory(ctx, req.Inputs, req.DryRun)
+	}
 	wanted, err := wantedDirectory(req.Inputs)
 	if err != nil {
 		return infer.CreateResponse[DirectoryState]{}, err
@@ -188,6 +194,9 @@ func (Directory) Create(ctx context.Context, req infer.CreateRequest[DirectoryAr
 // Read reports what stat says; a directory gone from the machine is forgotten, and the next up puts
 // it back. On import, the inputs are what the machine says.
 func (Directory) Read(ctx context.Context, req infer.ReadRequest[DirectoryArgs, DirectoryState]) (infer.ReadResponse[DirectoryArgs, DirectoryState], error) {
+	if createOnlyRead(req.ID, req.Inputs.CreateOnly, req.State.CreateOnly) {
+		return readOnlyDirectory(ctx, req)
+	}
 	m, err := machineFrom(ctx)
 	if err != nil {
 		return infer.ReadResponse[DirectoryArgs, DirectoryState]{}, err
@@ -210,6 +219,13 @@ func (Directory) Read(ctx context.Context, req infer.ReadRequest[DirectoryArgs, 
 
 // Update settles the directory under its id, touching it only when stat says it differs.
 func (Directory) Update(ctx context.Context, req infer.UpdateRequest[DirectoryArgs, DirectoryState]) (infer.UpdateResponse[DirectoryState], error) {
+	if deref(req.Inputs.CreateOnly) || deref(req.State.CreateOnly) {
+		if err := keepCreateOnly(req.Inputs.CreateOnly); err != nil {
+			return infer.UpdateResponse[DirectoryState]{}, err
+		}
+		result, err := createOnlyDirectory(ctx, req.Inputs, req.DryRun)
+		return infer.UpdateResponse[DirectoryState]{Output: result.Output}, err
+	}
 	args := req.Inputs
 	args.Path = req.ID
 	wanted, err := wantedDirectory(args)
@@ -238,7 +254,10 @@ func (Directory) Update(ctx context.Context, req infer.UpdateRequest[DirectoryAr
 
 // Diff: mode, owner and group are updates; a new path is a new directory, created before the old
 // one is removed.
-func (Directory) Diff(_ context.Context, req infer.DiffRequest[DirectoryArgs, DirectoryState]) (p.DiffResponse, error) {
+func (Directory) Diff(ctx context.Context, req infer.DiffRequest[DirectoryArgs, DirectoryState]) (p.DiffResponse, error) {
+	if deref(req.Inputs.CreateOnly) || deref(req.State.CreateOnly) {
+		return diffOnlyDirectory(ctx, req)
+	}
 	wanted, err := wantedDirectory(req.Inputs)
 	if err != nil {
 		return p.DiffResponse{}, err
@@ -263,6 +282,9 @@ func (Directory) Diff(_ context.Context, req infer.DiffRequest[DirectoryArgs, Di
 // Delete is rmdir without -p: only the leaf, and only when it is empty. Anything still in there is
 // the machine saying the code's picture of it is incomplete, which is worth a failed deployment.
 func (Directory) Delete(ctx context.Context, req infer.DeleteRequest[DirectoryState]) (infer.DeleteResponse, error) {
+	if createOnlyRead(req.ID, nil, req.State.CreateOnly) {
+		return infer.DeleteResponse{}, nil
+	}
 	m, err := machineFrom(ctx)
 	if err != nil {
 		return infer.DeleteResponse{}, err

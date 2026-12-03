@@ -28,12 +28,12 @@ const PluginDownloadURL = "github://api.github.com/antimatter-studios"
 
 // Provider builds the provider the plugin serves.
 func Provider() p.Provider {
-	return markSecretsOnRead(keepEngineVersion(infer.Provider(options(nil))))
+	return protectSeedInputs(markSecretsOnRead(keepEngineVersion(infer.Provider(options(nil)))))
 }
 
 // ProviderWith builds the provider with an injected Runner factory, for tests.
 func ProviderWith(factory remote.Factory) p.Provider {
-	return markSecretsOnRead(keepEngineVersion(infer.Provider(options(factory))))
+	return protectSeedInputs(markSecretsOnRead(keepEngineVersion(infer.Provider(options(factory)))))
 }
 
 // keepEngineVersion puts the engine's "version" back into the checked configuration. A provider's

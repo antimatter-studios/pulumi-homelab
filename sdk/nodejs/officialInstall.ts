@@ -36,6 +36,7 @@ export class OfficialInstall extends pulumi.CustomResource {
 
     public readonly account!: pulumi.Output<string>;
     public readonly bin!: pulumi.Output<string>;
+    public readonly createOnly!: pulumi.Output<boolean | undefined>;
     public readonly home!: pulumi.Output<string | undefined>;
     public readonly installer!: pulumi.Output<string | undefined>;
     /**
@@ -68,12 +69,14 @@ export class OfficialInstall extends pulumi.CustomResource {
             }
             resourceInputs["account"] = args ? args.account : undefined;
             resourceInputs["bin"] = args ? args.bin : undefined;
+            resourceInputs["createOnly"] = args ? args.createOnly : undefined;
             resourceInputs["home"] = args ? args.home : undefined;
             resourceInputs["installer"] = args ? args.installer : undefined;
             resourceInputs["version"] = undefined /*out*/;
         } else {
             resourceInputs["account"] = undefined /*out*/;
             resourceInputs["bin"] = undefined /*out*/;
+            resourceInputs["createOnly"] = undefined /*out*/;
             resourceInputs["home"] = undefined /*out*/;
             resourceInputs["installer"] = undefined /*out*/;
             resourceInputs["version"] = undefined /*out*/;
@@ -95,6 +98,10 @@ export interface OfficialInstallArgs {
      * The executable the installer leaves behind. Its presence is what installed means.
      */
     bin: pulumi.Input<string>;
+    /**
+     * Seed missing entries and preserve existing entries, including on deletion. Defaults to false.
+     */
+    createOnly?: pulumi.Input<boolean>;
     /**
      * That account's home, which the installers write under.
      */

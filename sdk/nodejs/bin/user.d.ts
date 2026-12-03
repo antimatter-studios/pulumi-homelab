@@ -19,6 +19,7 @@ export declare class User extends pulumi.CustomResource {
     static isInstance(obj: any): obj is User;
     readonly allowGroupRemoval: pulumi.Output<boolean>;
     readonly createHome: pulumi.Output<boolean>;
+    readonly createOnly: pulumi.Output<boolean | undefined>;
     readonly group: pulumi.Output<string | undefined>;
     readonly groups: pulumi.Output<string[]>;
     readonly home: pulumi.Output<string>;
@@ -46,6 +47,10 @@ export interface UserArgs {
      * Whether a home directory is made. On by default.
      */
     createHome?: pulumi.Input<boolean>;
+    /**
+     * Preserve an existing entry and leave it in place on deletion. Defaults to false.
+     */
+    createOnly?: pulumi.Input<boolean>;
     /**
      * The primary group's name, which must already exist. Left out, useradd makes a group named after the account.
      */

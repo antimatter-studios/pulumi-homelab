@@ -25,6 +25,7 @@ type ManagedFile struct{}
 
 // ManagedFileArgs are the inputs of a ManagedFile.
 type ManagedFileArgs struct {
+	CreateOnly    *bool   `pulumi:"createOnly,optional"`
 	Path          string  `pulumi:"path"`
 	Content       string  `pulumi:"content"`
 	Mode          *string `pulumi:"mode,optional"`
@@ -36,10 +37,11 @@ type ManagedFileArgs struct {
 // ManagedFileState is what is kept in state: the facts about the file, and the digest of its
 // content in place of the content.
 type ManagedFileState struct {
-	Path  string `pulumi:"path"`
-	Mode  string `pulumi:"mode"`
-	Owner string `pulumi:"owner"`
-	Group string `pulumi:"group"`
+	CreateOnly *bool  `pulumi:"createOnly,optional"`
+	Path       string `pulumi:"path"`
+	Mode       string `pulumi:"mode"`
+	Owner      string `pulumi:"owner"`
+	Group      string `pulumi:"group"`
 	// ReloadSystemd is nil after an import: it is a behaviour, not a fact the file shows, so an
 	// imported file cannot know it and Diff does not compare it until a write records it.
 	ReloadSystemd *bool   `pulumi:"reloadSystemd,optional"`
@@ -48,6 +50,7 @@ type ManagedFileState struct {
 }
 
 func (f *ManagedFileArgs) Annotate(a infer.Annotator) {
+	a.Describe(&f.CreateOnly, "Seed missing entries and preserve existing entries, including on deletion. Defaults to false.")
 	a.Describe(&f.Path, "Absolute path of the file on the machine. A new path is a new file.")
 	a.Describe(&f.Content, "The file's content. A missing final newline is added, as a here-document would.")
 	a.Describe(&f.Mode, "Octal, as it is written everywhere else: '0644'.")
@@ -242,6 +245,9 @@ func (w wantedFile) state() ManagedFileState {
 
 // Create writes the file.
 func (ManagedFile) Create(ctx context.Context, req infer.CreateRequest[ManagedFileArgs]) (infer.CreateResponse[ManagedFileState], error) {
+	if deref(req.Inputs.CreateOnly) {
+		return createOnlyManagedFile(ctx, req.Inputs, req.DryRun)
+	}
 	w := wantedOf(req.Inputs)
 	if req.DryRun {
 		return infer.CreateResponse[ManagedFileState]{ID: w.path, Output: w.state()}, nil
@@ -263,6 +269,9 @@ func (ManagedFile) Create(ctx context.Context, req infer.CreateRequest[ManagedFi
 // recreates it. reloadSystemd is a behaviour rather than a fact about the file, so it is carried
 // over from the state. An import, which has no inputs, takes them from the file as it is.
 func (ManagedFile) Read(ctx context.Context, req infer.ReadRequest[ManagedFileArgs, ManagedFileState]) (infer.ReadResponse[ManagedFileArgs, ManagedFileState], error) {
+	if createOnlyRead(req.ID, req.Inputs.CreateOnly, req.State.CreateOnly) {
+		return readOnlyManagedFile(ctx, req)
+	}
 	m, err := machineFrom(ctx)
 	if err != nil {
 		return infer.ReadResponse[ManagedFileArgs, ManagedFileState]{}, err
@@ -297,6 +306,13 @@ func (ManagedFile) Read(ctx context.Context, req infer.ReadRequest[ManagedFileAr
 // update only records the digest, and the WrittenDigest the deletion guard needs (#131): the bytes
 // are exactly what the provider writes for this declaration.
 func (ManagedFile) Update(ctx context.Context, req infer.UpdateRequest[ManagedFileArgs, ManagedFileState]) (infer.UpdateResponse[ManagedFileState], error) {
+	if deref(req.Inputs.CreateOnly) || deref(req.State.CreateOnly) {
+		if err := keepCreateOnly(req.Inputs.CreateOnly); err != nil {
+			return infer.UpdateResponse[ManagedFileState]{}, err
+		}
+		result, err := createOnlyManagedFile(ctx, req.Inputs, req.DryRun)
+		return infer.UpdateResponse[ManagedFileState]{Output: result.Output}, err
+	}
 	w := wantedOf(req.Inputs)
 	w.path = req.ID
 	if req.DryRun {
@@ -332,7 +348,10 @@ func (ManagedFile) Update(ctx context.Context, req infer.UpdateRequest[ManagedFi
 
 // Diff is spelled out so the reason for a replacement is legible: a file at a new path is a new
 // file (created before the old one is removed), while editing one in place is not.
-func (ManagedFile) Diff(_ context.Context, req infer.DiffRequest[ManagedFileArgs, ManagedFileState]) (p.DiffResponse, error) {
+func (ManagedFile) Diff(ctx context.Context, req infer.DiffRequest[ManagedFileArgs, ManagedFileState]) (p.DiffResponse, error) {
+	if deref(req.Inputs.CreateOnly) || deref(req.State.CreateOnly) {
+		return diffOnlyManagedFile(ctx, req)
+	}
 	w := wantedOf(req.Inputs)
 	old := req.State
 	diff := map[string]p.PropertyDiff{}
@@ -360,6 +379,9 @@ func (ManagedFile) Diff(_ context.Context, req infer.DiffRequest[ManagedFileArgs
 // Delete removes the file: the file is the whole of this resource, and nothing else at or under
 // its path is touched.
 func (ManagedFile) Delete(ctx context.Context, req infer.DeleteRequest[ManagedFileState]) (infer.DeleteResponse, error) {
+	if createOnlyRead(req.ID, nil, req.State.CreateOnly) {
+		return infer.DeleteResponse{}, nil
+	}
 	m, err := machineFrom(ctx)
 	if err != nil {
 		return infer.DeleteResponse{}, err

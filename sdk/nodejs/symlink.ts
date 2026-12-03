@@ -35,6 +35,7 @@ export class Symlink extends pulumi.CustomResource {
     }
 
     public readonly acceptLauncherScript!: pulumi.Output<boolean | undefined>;
+    public readonly createOnly!: pulumi.Output<boolean | undefined>;
     public readonly path!: pulumi.Output<string>;
     public readonly target!: pulumi.Output<string>;
 
@@ -56,10 +57,12 @@ export class Symlink extends pulumi.CustomResource {
                 throw new Error("Missing required property 'target'");
             }
             resourceInputs["acceptLauncherScript"] = args ? args.acceptLauncherScript : undefined;
+            resourceInputs["createOnly"] = args ? args.createOnly : undefined;
             resourceInputs["path"] = args ? args.path : undefined;
             resourceInputs["target"] = args ? args.target : undefined;
         } else {
             resourceInputs["acceptLauncherScript"] = undefined /*out*/;
+            resourceInputs["createOnly"] = undefined /*out*/;
             resourceInputs["path"] = undefined /*out*/;
             resourceInputs["target"] = undefined /*out*/;
         }
@@ -76,6 +79,10 @@ export interface SymlinkArgs {
      * Accept a launcher script in place of the link: a small `#!/bin/sh` file whose job is to `exec '<program>'`. Its program is read back as the target. For software that updates itself by rewriting its own launcher. Only a script that small and that shape is accepted; anything else is still refused as data.
      */
     acceptLauncherScript?: pulumi.Input<boolean>;
+    /**
+     * Seed missing entries and preserve existing entries, including on deletion. Defaults to false.
+     */
+    createOnly?: pulumi.Input<boolean>;
     /**
      * Where the link itself lives.
      */

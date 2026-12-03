@@ -34,6 +34,7 @@ export class SystemdUserUnit extends pulumi.CustomResource {
         return obj['__pulumiType'] === SystemdUserUnit.__pulumiType;
     }
 
+    public readonly createOnly!: pulumi.Output<boolean | undefined>;
     public readonly enabled!: pulumi.Output<boolean>;
     /**
      * Whether the account's systemd runs without a login.
@@ -77,6 +78,7 @@ export class SystemdUserUnit extends pulumi.CustomResource {
             if ((!args || args.user === undefined) && !opts.urn) {
                 throw new Error("Missing required property 'user'");
             }
+            resourceInputs["createOnly"] = args ? args.createOnly : undefined;
             resourceInputs["enabled"] = args ? args.enabled : undefined;
             resourceInputs["mode"] = args ? args.mode : undefined;
             resourceInputs["name"] = args ? args.name : undefined;
@@ -88,6 +90,7 @@ export class SystemdUserUnit extends pulumi.CustomResource {
             resourceInputs["unitFileState"] = undefined /*out*/;
             resourceInputs["writtenDigest"] = undefined /*out*/;
         } else {
+            resourceInputs["createOnly"] = undefined /*out*/;
             resourceInputs["enabled"] = undefined /*out*/;
             resourceInputs["linger"] = undefined /*out*/;
             resourceInputs["mode"] = undefined /*out*/;
@@ -108,6 +111,10 @@ export class SystemdUserUnit extends pulumi.CustomResource {
  * The set of arguments for constructing a SystemdUserUnit resource.
  */
 export interface SystemdUserUnitArgs {
+    /**
+     * Preserve an existing entry and leave it in place on deletion. Defaults to false.
+     */
+    createOnly?: pulumi.Input<boolean>;
     /**
      * Whether it starts at boot. On by default.
      */

@@ -34,6 +34,7 @@ export class ManagedFile extends pulumi.CustomResource {
         return obj['__pulumiType'] === ManagedFile.__pulumiType;
     }
 
+    public readonly createOnly!: pulumi.Output<boolean | undefined>;
     /**
      * SHA-256 in hex of the file's bytes: those written, or those observed by a read.
      */
@@ -66,6 +67,7 @@ export class ManagedFile extends pulumi.CustomResource {
                 throw new Error("Missing required property 'path'");
             }
             resourceInputs["content"] = args ? args.content : undefined;
+            resourceInputs["createOnly"] = args ? args.createOnly : undefined;
             resourceInputs["group"] = (args ? args.group : undefined) ?? "root";
             resourceInputs["mode"] = (args ? args.mode : undefined) ?? "0644";
             resourceInputs["owner"] = (args ? args.owner : undefined) ?? "root";
@@ -74,6 +76,7 @@ export class ManagedFile extends pulumi.CustomResource {
             resourceInputs["digest"] = undefined /*out*/;
             resourceInputs["writtenDigest"] = undefined /*out*/;
         } else {
+            resourceInputs["createOnly"] = undefined /*out*/;
             resourceInputs["digest"] = undefined /*out*/;
             resourceInputs["group"] = undefined /*out*/;
             resourceInputs["mode"] = undefined /*out*/;
@@ -95,6 +98,10 @@ export interface ManagedFileArgs {
      * The file's content. A missing final newline is added, as a here-document would.
      */
     content: pulumi.Input<string>;
+    /**
+     * Seed missing entries and preserve existing entries, including on deletion. Defaults to false.
+     */
+    createOnly?: pulumi.Input<boolean>;
     /**
      * Owning group.
      */
