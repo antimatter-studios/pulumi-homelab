@@ -8,6 +8,7 @@ import (
 	"compress/gzip"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strconv"
+	"syscall"
 	"testing"
 	"time"
 
@@ -85,29 +87,37 @@ func seedTestStat(t *testing.T, path string) os.FileInfo {
 	return info
 }
 
-// Publication needs a protected chain of parent directories. The ARC runner
-// shares /tmp with its Podman sidecar, so put writable fixtures in the test
-// user's home.
+// The publisher refuses a directory that another user could swap, so the
+// fixture needs a root-owned sticky parent. The GitHub runner's /tmp and home
+// are mode 0777 without the sticky bit; /var/tmp and /dev/shm are not.
 func createOnlyFixtureDir(t *testing.T) string {
 	t.Helper()
-	home, err := os.UserHomeDir()
-	if err != nil {
-		t.Fatal(err)
-	}
-	home, err = filepath.EvalSymlinks(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir, err := os.MkdirTemp(home, ".pulumi-create-only-test-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := os.RemoveAll(dir); err != nil {
-			t.Error(err)
+	var tried []string
+	for _, parent := range []string{"/var/tmp", "/dev/shm"} {
+		info, err := os.Stat(parent)
+		if err != nil {
+			tried = append(tried, err.Error())
+			continue
 		}
-	})
-	return dir
+		owner := info.Sys().(*syscall.Stat_t).Uid
+		if owner != 0 || info.Mode()&os.ModeSticky == 0 {
+			tried = append(tried, fmt.Sprintf("%s uid=%d mode=%v", parent, owner, info.Mode()))
+			continue
+		}
+		dir, err := os.MkdirTemp(parent, "pulumi-create-only-test-")
+		if err != nil {
+			tried = append(tried, err.Error())
+			continue
+		}
+		t.Cleanup(func() {
+			if err := os.RemoveAll(dir); err != nil {
+				t.Error(err)
+			}
+		})
+		return dir
+	}
+	t.Fatalf("no protected directory for the fixture: %v", tried)
+	return ""
 }
 
 func TestCreateOnlySeedRemainsAfterRecordDeletion(t *testing.T) {
