@@ -30,12 +30,12 @@ func createOnlySystemd(t *testing.T) (lifecycleServer, func(string) string) {
 	}
 	// Keep an exited container until cleanup so a boot failure still has logs.
 	out, err := exec.CommandContext(t.Context(), "docker", "run", "-d", "--privileged", "--cgroupns=private",
-		"--tmpfs", "/run", "--tmpfs", "/run/lock", "--tmpfs", "/home:mode=0755", image).CombinedOutput()
+		"--tmpfs", "/run", "--tmpfs", "/run/lock", "--volume", "/home", image).CombinedOutput()
 	if err != nil {
 		t.Fatalf("docker run: %v\n%s", err, out)
 	}
 	d := createOnlyRootRunner{dockerRunner{id: strings.TrimSpace(string(out))}}
-	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", d.id).Run() })
+	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", "--volumes", d.id).Run() })
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
 	for {
