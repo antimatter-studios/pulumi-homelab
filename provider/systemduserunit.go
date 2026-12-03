@@ -126,43 +126,64 @@ func readUserUnit(ctx context.Context, m *machine, user, name string) (*SystemdU
 	return &read, nil
 }
 
+func userUnitActsNeeded(current *SystemdUserUnitState, wanted SystemdUserUnitState) unitActs {
+	if current == nil {
+		return unitActs{rewrite: true, relabel: true, bounce: true}
+	}
+	return unitChanges(current.Unit, wanted.Unit, current.Mode, wanted.Mode,
+		current.Enabled != wanted.Enabled, current.Started != wanted.Started)
+}
+
 // userUnitApplyCommand is the one command that makes current into wanted, or "" when there is
 // nothing to do, and the unit file to feed it when it rewrites the unit (nil otherwise).
 func userUnitApplyCommand(s SystemdUserUnitState, current *SystemdUserUnitState) (string, []byte) {
-	rewrite := current == nil || current.Unit != s.Unit || current.Mode != s.Mode
-	relabel := current == nil || current.Enabled != s.Enabled
-	bounce := rewrite || current.Started != s.Started
-	if !rewrite && !relabel && !bounce && current.Linger {
+	acts := userUnitActsNeeded(current, s)
+	managerNeeded := current == nil || !current.Linger || acts.relabel || acts.bounce
+	if acts == (unitActs{}) && !managerNeeded {
 		return "", nil
 	}
 	unit := shellQuote(s.Name + ".service")
+	file := userUnitPath(s.Name)
 	var steps []string
-	if rewrite {
-		file := userUnitPath(s.Name)
+	if acts.rewrite {
 		steps = append(steps, "set -e; umask 022; mkdir -p \"$HOME\"/.config/systemd/user",
 			"new=$(mktemp "+file+".XXXXXXXX); trap 'rm -f -- \"$new\"' EXIT",
-			writeFromStdin(`"$new"`), "chmod "+s.Mode+` "$new"`, `mv -T -- "$new" `+file, "systemctl --user daemon-reload")
+			writeFromStdin(`"$new"`), "chmod "+s.Mode+` "$new"`, `mv -T -- "$new" `+file)
+		if managerNeeded {
+			steps = append(steps, "systemctl --user daemon-reload")
+		} else {
+			steps = append(steps, `if test -S "$XDG_RUNTIME_DIR/systemd/private"; then systemctl --user daemon-reload; fi`)
+		}
+	} else if acts.chmod {
+		steps = append(steps, "chmod "+s.Mode+" "+file)
 	}
-	if relabel {
+	if acts.relabel {
 		verb := "disable"
 		if s.Enabled {
 			verb = "enable"
 		}
 		steps = append(steps, "systemctl --user "+verb+" "+unit)
 	}
-	if bounce {
+	if acts.bounce {
 		verb := "stop"
 		if s.Started {
 			verb = "restart"
 		}
 		steps = append(steps, "systemctl --user "+verb+" "+unit)
 	}
-	// Starting user@UID.service waits until the account's systemd answers.
-	command := "loginctl enable-linger " + shellQuote(s.User) + " && systemctl start \"user@$(id -u " + shellQuote(s.User) + ").service\""
+	var command string
 	if len(steps) > 0 {
-		command += " && { " + asUnitOwner(s.User, strings.Join(steps, " && ")) + "; }"
+		command = asUnitOwner(s.User, strings.Join(steps, " && "))
 	}
-	if rewrite {
+	if managerNeeded {
+		// Starting user@UID.service waits until the account's systemd answers.
+		manager := "loginctl enable-linger " + shellQuote(s.User) + " && systemctl start \"user@$(id -u " + shellQuote(s.User) + ").service\""
+		if command != "" {
+			manager += " && { " + command + "; }"
+		}
+		command = manager
+	}
+	if acts.rewrite {
 		return command, []byte(s.Unit)
 	}
 	return command, nil
@@ -254,6 +275,9 @@ func (SystemdUserUnit) Update(ctx context.Context, req infer.UpdateRequest[Syste
 	wanted := userUnitWanted(req.Inputs)
 	wanted.WrittenDigest = req.State.WrittenDigest
 	if req.DryRun {
+		if req.State.Linger {
+			userUnitActsNeeded(&req.State, wanted).reportPreview(ctx)
+		}
 		wanted.Path, wanted.UnitFileState = req.State.Path, req.State.UnitFileState
 		return infer.UpdateResponse[SystemdUserUnitState]{Output: wanted}, nil
 	}
@@ -268,7 +292,7 @@ func (SystemdUserUnit) Update(ctx context.Context, req infer.UpdateRequest[Syste
 // Diff: another account or name replaces (delete before replace); the rest updates.
 func (SystemdUserUnit) Diff(_ context.Context, req infer.DiffRequest[SystemdUserUnitArgs, SystemdUserUnitState]) (p.DiffResponse, error) {
 	old, wanted := req.State, userUnitWanted(req.Inputs)
-	changed := old.Unit != wanted.Unit || old.Enabled != wanted.Enabled || old.Started != wanted.Started || old.Mode != wanted.Mode || !old.Linger
+	changed := userUnitActsNeeded(&old, wanted) != (unitActs{}) || !old.Linger
 	var replaces []string
 	if old.User != wanted.User {
 		replaces = append(replaces, "user")
