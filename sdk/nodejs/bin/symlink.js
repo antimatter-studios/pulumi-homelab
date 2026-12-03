@@ -48,11 +48,13 @@ class Symlink extends pulumi.CustomResource {
                 throw new Error("Missing required property 'target'");
             }
             resourceInputs["acceptLauncherScript"] = args ? args.acceptLauncherScript : undefined;
+            resourceInputs["createOnly"] = args ? args.createOnly : undefined;
             resourceInputs["path"] = args ? args.path : undefined;
             resourceInputs["target"] = args ? args.target : undefined;
         }
         else {
             resourceInputs["acceptLauncherScript"] = undefined /*out*/;
+            resourceInputs["createOnly"] = undefined /*out*/;
             resourceInputs["path"] = undefined /*out*/;
             resourceInputs["target"] = undefined /*out*/;
         }

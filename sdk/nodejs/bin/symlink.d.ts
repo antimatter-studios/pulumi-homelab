@@ -18,6 +18,7 @@ export declare class Symlink extends pulumi.CustomResource {
      */
     static isInstance(obj: any): obj is Symlink;
     readonly acceptLauncherScript: pulumi.Output<boolean | undefined>;
+    readonly createOnly: pulumi.Output<boolean | undefined>;
     readonly path: pulumi.Output<string>;
     readonly target: pulumi.Output<string>;
     /**
@@ -37,6 +38,10 @@ export interface SymlinkArgs {
      * Accept a launcher script in place of the link: a small `#!/bin/sh` file whose job is to `exec '<program>'`. Its program is read back as the target. For software that updates itself by rewriting its own launcher. Only a script that small and that shape is accepted; anything else is still refused as data.
      */
     acceptLauncherScript?: pulumi.Input<boolean>;
+    /**
+     * Seed missing entries and preserve existing entries, including on deletion. Defaults to false.
+     */
+    createOnly?: pulumi.Input<boolean>;
     /**
      * Where the link itself lives.
      */

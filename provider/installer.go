@@ -22,19 +22,21 @@ type OfficialInstall struct{}
 
 // OfficialInstallArgs are the inputs of an OfficialInstall.
 type OfficialInstallArgs struct {
-	Account   string  `pulumi:"account"`
-	Home      *string `pulumi:"home"`
-	Installer *string `pulumi:"installer"`
-	Bin       string  `pulumi:"bin"`
+	CreateOnly *bool   `pulumi:"createOnly,optional"`
+	Account    string  `pulumi:"account"`
+	Home       *string `pulumi:"home"`
+	Installer  *string `pulumi:"installer"`
+	Bin        string  `pulumi:"bin"`
 }
 
 // OfficialInstallState is what is kept in state.
 type OfficialInstallState struct {
-	Account   string  `pulumi:"account"`
-	Home      *string `pulumi:"home,optional"`
-	Installer *string `pulumi:"installer,optional"`
-	Bin       string  `pulumi:"bin"`
-	Version   string  `pulumi:"version"`
+	CreateOnly *bool   `pulumi:"createOnly,optional"`
+	Account    string  `pulumi:"account"`
+	Home       *string `pulumi:"home,optional"`
+	Installer  *string `pulumi:"installer,optional"`
+	Bin        string  `pulumi:"bin"`
+	Version    string  `pulumi:"version"`
 }
 
 func installState(args OfficialInstallArgs, version string) OfficialInstallState {
@@ -42,6 +44,7 @@ func installState(args OfficialInstallArgs, version string) OfficialInstallState
 }
 
 func (a *OfficialInstallArgs) Annotate(an infer.Annotator) {
+	an.Describe(&a.CreateOnly, "Seed missing entries and preserve existing entries, including on deletion. Defaults to false.")
 	an.Describe(&a.Account, "The account it is installed for, and run as.")
 	an.Describe(&a.Home, "That account's home, which the installers write under.")
 	an.Describe(&a.Installer, "The vendor's install command, run by bash as the account with HOME set: for example `curl -fsSL https://claude.ai/install.sh | bash`.")
@@ -109,6 +112,9 @@ func ensureInstalled(ctx context.Context, m *machine, args OfficialInstallArgs) 
 
 // Create runs the installer when the tool is not there.
 func (OfficialInstall) Create(ctx context.Context, req infer.CreateRequest[OfficialInstallArgs]) (infer.CreateResponse[OfficialInstallState], error) {
+	if deref(req.Inputs.CreateOnly) {
+		return createOnlyOfficialInstall(ctx, req.Inputs, req.DryRun)
+	}
 	id := req.Inputs.Account + ":" + req.Inputs.Bin
 	if req.DryRun {
 		return infer.CreateResponse[OfficialInstallState]{ID: id, Output: installState(req.Inputs, "")}, nil
@@ -127,6 +133,9 @@ func (OfficialInstall) Create(ctx context.Context, req infer.CreateRequest[Offic
 // Read asks the tool its version; gone from the machine, it is dropped from the state and the next
 // deployment installs it again. An ID-only import supplies name@account@bin.
 func (OfficialInstall) Read(ctx context.Context, req infer.ReadRequest[OfficialInstallArgs, OfficialInstallState]) (infer.ReadResponse[OfficialInstallArgs, OfficialInstallState], error) {
+	if createOnlyRead(req.ID, req.Inputs.CreateOnly, req.State.CreateOnly) {
+		return readOnlyOfficialInstall(ctx, req)
+	}
 	id, inputs, state := req.ID, req.Inputs, req.State
 	if state.Bin == "" && inputs.Bin != "" {
 		state = installState(inputs, "")
@@ -155,6 +164,13 @@ func (OfficialInstall) Read(ctx context.Context, req infer.ReadRequest[OfficialI
 
 // Update makes sure it is installed, under the new arguments.
 func (OfficialInstall) Update(ctx context.Context, req infer.UpdateRequest[OfficialInstallArgs, OfficialInstallState]) (infer.UpdateResponse[OfficialInstallState], error) {
+	if deref(req.Inputs.CreateOnly) || deref(req.State.CreateOnly) {
+		if err := keepCreateOnly(req.Inputs.CreateOnly); err != nil {
+			return infer.UpdateResponse[OfficialInstallState]{}, err
+		}
+		result, err := createOnlyOfficialInstall(ctx, req.Inputs, req.DryRun)
+		return infer.UpdateResponse[OfficialInstallState]{Output: result.Output}, err
+	}
 	// Import already verified the tool. This first update only records the declaration.
 	if req.DryRun || req.State.Home == nil || req.State.Installer == nil {
 		return infer.UpdateResponse[OfficialInstallState]{Output: installState(req.Inputs, req.State.Version)}, nil
@@ -172,7 +188,10 @@ func (OfficialInstall) Update(ctx context.Context, req infer.UpdateRequest[Offic
 
 // Diff: the version is deliberately not compared, updating is the tool's job. A different account
 // or executable is a different install.
-func (OfficialInstall) Diff(_ context.Context, req infer.DiffRequest[OfficialInstallArgs, OfficialInstallState]) (p.DiffResponse, error) {
+func (OfficialInstall) Diff(ctx context.Context, req infer.DiffRequest[OfficialInstallArgs, OfficialInstallState]) (p.DiffResponse, error) {
+	if deref(req.Inputs.CreateOnly) || deref(req.State.CreateOnly) {
+		return diffOnlyOfficialInstall(ctx, req)
+	}
 	old, args := req.State, req.Inputs
 	resp := p.DiffResponse{DetailedDiff: map[string]p.PropertyDiff{}}
 	replace := old.Account != args.Account || old.Bin != args.Bin

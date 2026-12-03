@@ -19,6 +19,7 @@ export declare class OfficialInstall extends pulumi.CustomResource {
     static isInstance(obj: any): obj is OfficialInstall;
     readonly account: pulumi.Output<string>;
     readonly bin: pulumi.Output<string>;
+    readonly createOnly: pulumi.Output<boolean | undefined>;
     readonly home: pulumi.Output<string | undefined>;
     readonly installer: pulumi.Output<string | undefined>;
     /**
@@ -46,6 +47,10 @@ export interface OfficialInstallArgs {
      * The executable the installer leaves behind. Its presence is what installed means.
      */
     bin: pulumi.Input<string>;
+    /**
+     * Seed missing entries and preserve existing entries, including on deletion. Defaults to false.
+     */
+    createOnly?: pulumi.Input<boolean>;
     /**
      * That account's home, which the installers write under.
      */

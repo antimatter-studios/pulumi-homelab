@@ -16,10 +16,11 @@ import (
 type OfficialInstall struct {
 	pulumi.CustomResourceState
 
-	Account   pulumi.StringOutput    `pulumi:"account"`
-	Bin       pulumi.StringOutput    `pulumi:"bin"`
-	Home      pulumi.StringPtrOutput `pulumi:"home"`
-	Installer pulumi.StringPtrOutput `pulumi:"installer"`
+	Account    pulumi.StringOutput    `pulumi:"account"`
+	Bin        pulumi.StringOutput    `pulumi:"bin"`
+	CreateOnly pulumi.BoolPtrOutput   `pulumi:"createOnly"`
+	Home       pulumi.StringPtrOutput `pulumi:"home"`
+	Installer  pulumi.StringPtrOutput `pulumi:"installer"`
 	// What the tool said its version was when last read. Reported, never enforced.
 	Version pulumi.StringOutput `pulumi:"version"`
 }
@@ -80,6 +81,8 @@ type officialInstallArgs struct {
 	Account string `pulumi:"account"`
 	// The executable the installer leaves behind. Its presence is what installed means.
 	Bin string `pulumi:"bin"`
+	// Seed missing entries and preserve existing entries, including on deletion. Defaults to false.
+	CreateOnly *bool `pulumi:"createOnly"`
 	// That account's home, which the installers write under.
 	Home string `pulumi:"home"`
 	// The vendor's install command, run by bash as the account with HOME set: for example `curl -fsSL https://claude.ai/install.sh | bash`.
@@ -92,6 +95,8 @@ type OfficialInstallArgs struct {
 	Account pulumi.StringInput
 	// The executable the installer leaves behind. Its presence is what installed means.
 	Bin pulumi.StringInput
+	// Seed missing entries and preserve existing entries, including on deletion. Defaults to false.
+	CreateOnly pulumi.BoolPtrInput
 	// That account's home, which the installers write under.
 	Home pulumi.StringInput
 	// The vendor's install command, run by bash as the account with HOME set: for example `curl -fsSL https://claude.ai/install.sh | bash`.
@@ -141,6 +146,10 @@ func (o OfficialInstallOutput) Account() pulumi.StringOutput {
 
 func (o OfficialInstallOutput) Bin() pulumi.StringOutput {
 	return o.ApplyT(func(v *OfficialInstall) pulumi.StringOutput { return v.Bin }).(pulumi.StringOutput)
+}
+
+func (o OfficialInstallOutput) CreateOnly() pulumi.BoolPtrOutput {
+	return o.ApplyT(func(v *OfficialInstall) pulumi.BoolPtrOutput { return v.CreateOnly }).(pulumi.BoolPtrOutput)
 }
 
 func (o OfficialInstallOutput) Home() pulumi.StringPtrOutput {

@@ -21,11 +21,12 @@ type SshTunnel struct {
 	Active    pulumi.BoolOutput   `pulumi:"active"`
 	Directory pulumi.StringOutput `pulumi:"directory"`
 	// The unit file as the machine has it.
-	File       pulumi.StringOutput               `pulumi:"file"`
-	Forwards   provider.TunnelForwardArrayOutput `pulumi:"forwards"`
-	Identity   pulumi.StringOutput               `pulumi:"identity"`
-	Port       pulumi.IntOutput                  `pulumi:"port"`
-	RestartSec pulumi.Float64Output              `pulumi:"restartSec"`
+	File         pulumi.StringOutput               `pulumi:"file"`
+	Forwards     provider.TunnelForwardArrayOutput `pulumi:"forwards"`
+	Identity     pulumi.StringOutput               `pulumi:"identity"`
+	Port         pulumi.IntOutput                  `pulumi:"port"`
+	ReadOnlyHome pulumi.BoolPtrOutput              `pulumi:"readOnlyHome"`
+	RestartSec   pulumi.Float64Output              `pulumi:"restartSec"`
 	// How many times systemd has restarted the unit.
 	Restarts pulumi.IntOutput    `pulumi:"restarts"`
 	RunAs    pulumi.StringOutput `pulumi:"runAs"`
@@ -106,6 +107,8 @@ type sshTunnelArgs struct {
 	Identity string `pulumi:"identity"`
 	// The far end's ssh port.
 	Port *int `pulumi:"port"`
+	// Protect home directories from writes and require a pinned SSH host key without updating known_hosts. Defaults to false.
+	ReadOnlyHome *bool `pulumi:"readOnlyHome"`
 	// Seconds between restarts. At least 5: a tight loop of failing logins gets the address banned.
 	RestartSec *float64 `pulumi:"restartSec"`
 	// The account the tunnel runs as, whose known_hosts must trust the far end.
@@ -126,6 +129,8 @@ type SshTunnelArgs struct {
 	Identity pulumi.StringInput
 	// The far end's ssh port.
 	Port pulumi.IntPtrInput
+	// Protect home directories from writes and require a pinned SSH host key without updating known_hosts. Defaults to false.
+	ReadOnlyHome pulumi.BoolPtrInput
 	// Seconds between restarts. At least 5: a tight loop of failing logins gets the address banned.
 	RestartSec pulumi.Float64PtrInput
 	// The account the tunnel runs as, whose known_hosts must trust the far end.
@@ -197,6 +202,10 @@ func (o SshTunnelOutput) Identity() pulumi.StringOutput {
 
 func (o SshTunnelOutput) Port() pulumi.IntOutput {
 	return o.ApplyT(func(v *SshTunnel) pulumi.IntOutput { return v.Port }).(pulumi.IntOutput)
+}
+
+func (o SshTunnelOutput) ReadOnlyHome() pulumi.BoolPtrOutput {
+	return o.ApplyT(func(v *SshTunnel) pulumi.BoolPtrOutput { return v.ReadOnlyHome }).(pulumi.BoolPtrOutput)
 }
 
 func (o SshTunnelOutput) RestartSec() pulumi.Float64Output {

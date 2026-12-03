@@ -17,6 +17,7 @@ type Symlink struct {
 	pulumi.CustomResourceState
 
 	AcceptLauncherScript pulumi.BoolPtrOutput `pulumi:"acceptLauncherScript"`
+	CreateOnly           pulumi.BoolPtrOutput `pulumi:"createOnly"`
 	Path                 pulumi.StringOutput  `pulumi:"path"`
 	Target               pulumi.StringOutput  `pulumi:"target"`
 }
@@ -69,6 +70,8 @@ func (SymlinkState) ElementType() reflect.Type {
 type symlinkArgs struct {
 	// Accept a launcher script in place of the link: a small `#!/bin/sh` file whose job is to `exec '<program>'`. Its program is read back as the target. For software that updates itself by rewriting its own launcher. Only a script that small and that shape is accepted; anything else is still refused as data.
 	AcceptLauncherScript *bool `pulumi:"acceptLauncherScript"`
+	// Seed missing entries and preserve existing entries, including on deletion. Defaults to false.
+	CreateOnly *bool `pulumi:"createOnly"`
 	// Where the link itself lives.
 	Path string `pulumi:"path"`
 	// What it points at. Not required to exist: a link to a mount point that is not up yet is normal.
@@ -79,6 +82,8 @@ type symlinkArgs struct {
 type SymlinkArgs struct {
 	// Accept a launcher script in place of the link: a small `#!/bin/sh` file whose job is to `exec '<program>'`. Its program is read back as the target. For software that updates itself by rewriting its own launcher. Only a script that small and that shape is accepted; anything else is still refused as data.
 	AcceptLauncherScript pulumi.BoolPtrInput
+	// Seed missing entries and preserve existing entries, including on deletion. Defaults to false.
+	CreateOnly pulumi.BoolPtrInput
 	// Where the link itself lives.
 	Path pulumi.StringInput
 	// What it points at. Not required to exist: a link to a mount point that is not up yet is normal.
@@ -124,6 +129,10 @@ func (o SymlinkOutput) ToSymlinkOutputWithContext(ctx context.Context) SymlinkOu
 
 func (o SymlinkOutput) AcceptLauncherScript() pulumi.BoolPtrOutput {
 	return o.ApplyT(func(v *Symlink) pulumi.BoolPtrOutput { return v.AcceptLauncherScript }).(pulumi.BoolPtrOutput)
+}
+
+func (o SymlinkOutput) CreateOnly() pulumi.BoolPtrOutput {
+	return o.ApplyT(func(v *Symlink) pulumi.BoolPtrOutput { return v.CreateOnly }).(pulumi.BoolPtrOutput)
 }
 
 func (o SymlinkOutput) Path() pulumi.StringOutput {

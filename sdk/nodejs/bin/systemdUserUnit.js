@@ -50,6 +50,7 @@ class SystemdUserUnit extends pulumi.CustomResource {
             if ((!args || args.user === undefined) && !opts.urn) {
                 throw new Error("Missing required property 'user'");
             }
+            resourceInputs["createOnly"] = args ? args.createOnly : undefined;
             resourceInputs["enabled"] = args ? args.enabled : undefined;
             resourceInputs["mode"] = args ? args.mode : undefined;
             resourceInputs["name"] = args ? args.name : undefined;
@@ -62,6 +63,7 @@ class SystemdUserUnit extends pulumi.CustomResource {
             resourceInputs["writtenDigest"] = undefined /*out*/;
         }
         else {
+            resourceInputs["createOnly"] = undefined /*out*/;
             resourceInputs["enabled"] = undefined /*out*/;
             resourceInputs["linger"] = undefined /*out*/;
             resourceInputs["mode"] = undefined /*out*/;

@@ -251,13 +251,48 @@ Every one of these reads the machine, compares, and does only what differs. The
 "reads from" column is the command that answers the question — not a record of what
 Pulumi once did.
 
+### Personal homes
+
+Set `createOnly: true` on `User`, `Directory`, `ManagedFile`, `Archive`, `Symlink`,
+`OfficialInstall`, or `SystemdUserUnit` to seed missing entries in a personal home.
+Each new entry is published with an exclusive Linux rename from protected staging
+on the destination filesystem. Existing entries keep their bytes, ownership, mode,
+ACLs, and file timestamps. A dangling symlink or an unexpected file type still
+occupies its path. A symlink in a parent path blocks a write through that path.
+Deleting a Pulumi record leaves every entry in place.
+
+Previews report differences by path and attribute. File contents, unit contents and
+installer commands are treated as secrets in Pulumi. Files are inspected without
+updating access times. Where reading a symlink would update its access time,
+the preview reports its target as unverified. Refresh preserves the declaration,
+and removes the record when its target is absent so the next apply can seed it.
+For ID-only imports, prefix the regular import ID with `create-only:`. The returned
+ID is canonical and the policy is stored in state. Supply declared content and
+installer inputs in the program after import.
+
+Enable the policy in place before changing a resource's identity. Once enabled,
+the same record keeps the policy. A `User` refuses an existing account whose UID,
+declared primary group, or home path differs. Use `createHome: false` and declare the
+home and its initial files separately, or let `User` seed an empty private home.
+
+This mode uses Python 3.11 or newer on the target and a Linux filesystem that
+supports `renameat2(RENAME_NOREPLACE)`. `Archive` verifies an HTTP(S) download
+and unpacks into staging. Tar extraction uses Python's data filter, available in
+3.12 and in distributions that backport it. `OfficialInstall` runs the installer as a transient
+systemd user in a separate home and publishes missing executable and companion
+entries. Probes inspect presence without running installed programs. For a new
+enabled `SystemdUserUnit`, use literal `WantedBy=`, `RequiredBy=`, or `UpheldBy=`
+targets in `[Install]`. The provider seeds the corresponding links and can start
+the new service. Existing unit files, enablement links, and running services are
+preserved.
+
 ### Files and paths
 
 | | Arguments | Reads from |
 |---|---|---|
-| **`ManagedFile`** | `path` `content` `mode?` `owner?` `group?` `reloadSystemd?` | `stat` and `cat` |
-| **`Directory`** | `path` `mode?` `owner?` `group?` `setgid?` `sticky?` | `stat` |
-| **`Symlink`** | `path` `target` | `readlink`, then `stat` |
+| **`ManagedFile`** | `path` `content` `mode?` `owner?` `group?` `reloadSystemd?` `createOnly?` | `stat` and `cat` |
+| **`Directory`** | `path` `mode?` `owner?` `group?` `setgid?` `sticky?` `createOnly?` | `stat` |
+| **`Symlink`** | `path` `target` `createOnly?` | `readlink`, then `stat` |
 | **`ManagedLine`** | `path` `line` `marker` `position?` `anchor?` `comment?` | the marked line in the file, and whether it is still placed |
 | **`FstabEntry`** | `source` `target` `type` `options?` `dump?` `pass?` `mount?` | the line in `/etc/fstab`, plus `findmnt` |
 
@@ -338,7 +373,7 @@ which is *never matched on*.
 
 | | Arguments | Reads from |
 |---|---|---|
-| **`Archive`** | `name` `url` `sha256` `prefix` `link?` `binary?` `healthCommand?` `owner?` `group?` `strip?` `format?` | `test -d`, `test -x`, running the thing, and `stat` |
+| **`Archive`** | `name` `url` `sha256` `prefix` `link?` `binary?` `healthCommand?` `owner?` `group?` `strip?` `format?` `createOnly?` | `test -d`, `test -x`, running the thing, and `stat` |
 | **`GitCheckout`** | `url` `path` `commit` | `git rev-parse HEAD` |
 
 **`Archive` asks one question: is it installed.** It fetches only when the answer is no, or when
@@ -392,9 +427,9 @@ install that with `Archive` — which turns an unrepeatable afternoon into a ver
 | | Arguments | Reads from |
 |---|---|---|
 | **`SystemdUnit`** | `name` `unit` `enabled?` `started?` `mode?` | `systemctl show` and the unit file |
-| **`SystemdUserUnit`** | `user` `name` `unit` `enabled?` `started?` `mode?` | `systemctl --user show`, as the account, and the unit file in its home |
+| **`SystemdUserUnit`** | `user` `name` `unit` `enabled?` `started?` `mode?` `createOnly?` | `systemctl --user show`, as the account, and the unit file in its home |
 | **`SystemdInstance`** | `template` `instance` `enabled?` `started?` `suffix?` | `systemctl is-enabled` and `is-active` |
-| **`SshTunnel`** | `to` `port?` `identity` `runAs` `forwards` `restartSec?` `unit?` `directory?` | the unit file, `systemctl show`, **and the `-R` flags on the running process** |
+| **`SshTunnel`** | `to` `port?` `identity` `runAs` `forwards` `restartSec?` `unit?` `directory?` `readOnlyHome?` | the unit file, `systemctl show`, **and the `-R` flags on the running process** |
 
 `SystemdUnit` and `SystemdUserUnit` apply comment, blank-line, and trailing-whitespace edits
 without restarting the service. They reload systemd after rewriting the file if the manager is
@@ -416,6 +451,11 @@ new homelab.SshTunnel('tunnel-bastion', {
   ],
 }, { provider: machine });
 ```
+
+For a tunnel running under a personal account, `readOnlyHome: true` mounts the
+standard home locations read-only and requires a pinned server key. The unit
+renders `ProtectHome=read-only`, `StrictHostKeyChecking=yes`, and `UpdateHostKeys=no`.
+Refresh and import recognize the settings from the unit file.
 
 **Its read has three rungs, and the third is why it is a resource rather than a module.** The unit
 file compares as text; `systemctl show` gives the active state and the restart count; and then the
@@ -474,7 +514,7 @@ than reported as permanent drift.
 
 | | Arguments | Reads from |
 |---|---|---|
-| **`User`** | `name` `shell` `home?` `createHome?` `groups?` `allowGroupRemoval?` | `getent passwd` and `id -nG` |
+| **`User`** | `name` `shell` `home?` `createHome?` `groups?` `allowGroupRemoval?` `createOnly?` | `getent passwd` and `id -nG` |
 | **`Group`** | `name` `gid?` `renumber?` | `getent group` |
 | **`SudoRule`** | `user?`/`group?` `passwordless` `commands?` `runAs?` `file?` | the drop-in in `/etc/sudoers.d`, and its mode |
 

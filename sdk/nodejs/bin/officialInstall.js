@@ -55,6 +55,7 @@ class OfficialInstall extends pulumi.CustomResource {
             }
             resourceInputs["account"] = args ? args.account : undefined;
             resourceInputs["bin"] = args ? args.bin : undefined;
+            resourceInputs["createOnly"] = args ? args.createOnly : undefined;
             resourceInputs["home"] = args ? args.home : undefined;
             resourceInputs["installer"] = args ? args.installer : undefined;
             resourceInputs["version"] = undefined /*out*/;
@@ -62,6 +63,7 @@ class OfficialInstall extends pulumi.CustomResource {
         else {
             resourceInputs["account"] = undefined /*out*/;
             resourceInputs["bin"] = undefined /*out*/;
+            resourceInputs["createOnly"] = undefined /*out*/;
             resourceInputs["home"] = undefined /*out*/;
             resourceInputs["installer"] = undefined /*out*/;
             resourceInputs["version"] = undefined /*out*/;

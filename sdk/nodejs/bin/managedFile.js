@@ -49,6 +49,7 @@ class ManagedFile extends pulumi.CustomResource {
                 throw new Error("Missing required property 'path'");
             }
             resourceInputs["content"] = args ? args.content : undefined;
+            resourceInputs["createOnly"] = args ? args.createOnly : undefined;
             resourceInputs["group"] = (_a = (args ? args.group : undefined)) !== null && _a !== void 0 ? _a : "root";
             resourceInputs["mode"] = (_b = (args ? args.mode : undefined)) !== null && _b !== void 0 ? _b : "0644";
             resourceInputs["owner"] = (_c = (args ? args.owner : undefined)) !== null && _c !== void 0 ? _c : "root";
@@ -58,6 +59,7 @@ class ManagedFile extends pulumi.CustomResource {
             resourceInputs["writtenDigest"] = undefined /*out*/;
         }
         else {
+            resourceInputs["createOnly"] = undefined /*out*/;
             resourceInputs["digest"] = undefined /*out*/;
             resourceInputs["group"] = undefined /*out*/;
             resourceInputs["mode"] = undefined /*out*/;

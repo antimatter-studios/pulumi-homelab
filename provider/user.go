@@ -23,6 +23,7 @@ type User struct{}
 
 // UserArgs are the inputs of a User.
 type UserArgs struct {
+	CreateOnly        *bool    `pulumi:"createOnly,optional"`
 	Name              string   `pulumi:"name"`
 	Shell             string   `pulumi:"shell"`
 	Home              *string  `pulumi:"home,optional"`
@@ -35,6 +36,7 @@ type UserArgs struct {
 
 // UserState is what is kept in state.
 type UserState struct {
+	CreateOnly        *bool    `pulumi:"createOnly,optional"`
 	Name              string   `pulumi:"name"`
 	Uid               *int     `pulumi:"uid,optional"`
 	Group             *string  `pulumi:"group,optional"`
@@ -46,6 +48,7 @@ type UserState struct {
 }
 
 func (a *UserArgs) Annotate(an infer.Annotator) {
+	an.Describe(&a.CreateOnly, "Preserve an existing entry and leave it in place on deletion. Defaults to false.")
 	an.Describe(&a.Name, "The account's name.")
 	an.Describe(&a.Shell, "The login shell. Required, with no default: /usr/sbin/nologin for something that only runs, the person's real shell otherwise.")
 	an.Describe(&a.Home, "Where its home is.")
@@ -229,6 +232,9 @@ func userWanted(a UserArgs) UserState {
 
 // Create makes the account, or adopts one that is there, after the refusals.
 func (User) Create(ctx context.Context, req infer.CreateRequest[UserArgs]) (infer.CreateResponse[UserState], error) {
+	if deref(req.Inputs.CreateOnly) {
+		return createOnlyUser(ctx, req.Inputs, req.DryRun)
+	}
 	wanted := userWanted(req.Inputs)
 	if req.DryRun {
 		return infer.CreateResponse[UserState]{ID: req.Inputs.Name, Output: wanted}, nil
@@ -249,6 +255,9 @@ func (User) Create(ctx context.Context, req infer.CreateRequest[UserArgs]) (infe
 
 // Read reports what passwd says; an account gone from the machine is forgotten.
 func (User) Read(ctx context.Context, req infer.ReadRequest[UserArgs, UserState]) (infer.ReadResponse[UserArgs, UserState], error) {
+	if createOnlyRead(req.ID, req.Inputs.CreateOnly, req.State.CreateOnly) {
+		return readOnlyUser(ctx, req)
+	}
 	m, err := machineFrom(ctx)
 	if err != nil {
 		return infer.ReadResponse[UserArgs, UserState]{}, err
@@ -275,6 +284,20 @@ func (User) Read(ctx context.Context, req infer.ReadRequest[UserArgs, UserState]
 
 // Update settles the account under its id: `{ ...old, ...args, name: id }`.
 func (User) Update(ctx context.Context, req infer.UpdateRequest[UserArgs, UserState]) (infer.UpdateResponse[UserState], error) {
+	if deref(req.Inputs.CreateOnly) || deref(req.State.CreateOnly) {
+		if err := keepCreateOnly(req.Inputs.CreateOnly); err != nil {
+			return infer.UpdateResponse[UserState]{}, err
+		}
+		a := req.Inputs
+		if a.Uid == nil {
+			a.Uid = req.State.Uid
+		}
+		if a.Group == nil {
+			a.Group = req.State.Group
+		}
+		result, err := createOnlyUser(ctx, a, req.DryRun)
+		return infer.UpdateResponse[UserState]{Output: result.Output}, err
+	}
 	a := req.Inputs
 	wanted := req.State
 	wanted.Name, wanted.Shell = req.ID, a.Shell
@@ -314,7 +337,10 @@ func (User) Update(ctx context.Context, req infer.UpdateRequest[UserArgs, UserSt
 
 // Diff: a rename replaces (delete before replace); shell, home, uid, primary group and the sorted
 // groups list are compared as the TypeScript compares them.
-func (User) Diff(_ context.Context, req infer.DiffRequest[UserArgs, UserState]) (p.DiffResponse, error) {
+func (User) Diff(ctx context.Context, req infer.DiffRequest[UserArgs, UserState]) (p.DiffResponse, error) {
+	if deref(req.Inputs.CreateOnly) || deref(req.State.CreateOnly) {
+		return diffOnlyUser(ctx, req)
+	}
 	old, a := req.State, req.Inputs
 	groups := slices.Clone(a.Groups)
 	slices.SortFunc(groups, jscompat.CompareUTF16)
@@ -332,6 +358,9 @@ func (User) Diff(_ context.Context, req infer.DiffRequest[UserArgs, UserState]) 
 
 // Delete removes the account but never its home: no --remove.
 func (User) Delete(ctx context.Context, req infer.DeleteRequest[UserState]) (infer.DeleteResponse, error) {
+	if createOnlyRead(req.ID, nil, req.State.CreateOnly) {
+		return infer.DeleteResponse{}, nil
+	}
 	m, err := machineFrom(ctx)
 	if err != nil {
 		return infer.DeleteResponse{}, err

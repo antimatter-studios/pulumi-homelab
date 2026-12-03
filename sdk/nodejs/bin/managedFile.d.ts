@@ -17,6 +17,7 @@ export declare class ManagedFile extends pulumi.CustomResource {
      * when multiple copies of the Pulumi SDK have been loaded into the same process.
      */
     static isInstance(obj: any): obj is ManagedFile;
+    readonly createOnly: pulumi.Output<boolean | undefined>;
     /**
      * SHA-256 in hex of the file's bytes: those written, or those observed by a read.
      */
@@ -47,6 +48,10 @@ export interface ManagedFileArgs {
      * The file's content. A missing final newline is added, as a here-document would.
      */
     content: pulumi.Input<string>;
+    /**
+     * Seed missing entries and preserve existing entries, including on deletion. Defaults to false.
+     */
+    createOnly?: pulumi.Input<boolean>;
     /**
      * Owning group.
      */

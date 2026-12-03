@@ -20,16 +20,18 @@ type SystemdUserUnit struct{}
 
 // SystemdUserUnitArgs are the inputs of a SystemdUserUnit.
 type SystemdUserUnitArgs struct {
-	User    string  `pulumi:"user"`
-	Name    string  `pulumi:"name"`
-	Unit    string  `pulumi:"unit"`
-	Enabled *bool   `pulumi:"enabled,optional"`
-	Started *bool   `pulumi:"started,optional"`
-	Mode    *string `pulumi:"mode,optional"`
+	CreateOnly *bool   `pulumi:"createOnly,optional"`
+	User       string  `pulumi:"user"`
+	Name       string  `pulumi:"name"`
+	Unit       string  `pulumi:"unit"`
+	Enabled    *bool   `pulumi:"enabled,optional"`
+	Started    *bool   `pulumi:"started,optional"`
+	Mode       *string `pulumi:"mode,optional"`
 }
 
 // SystemdUserUnitState is what is kept in state.
 type SystemdUserUnitState struct {
+	CreateOnly    *bool   `pulumi:"createOnly,optional"`
 	User          string  `pulumi:"user"`
 	Name          string  `pulumi:"name"`
 	Unit          string  `pulumi:"unit"`
@@ -43,6 +45,7 @@ type SystemdUserUnitState struct {
 }
 
 func (a *SystemdUserUnitArgs) Annotate(an infer.Annotator) {
+	an.Describe(&a.CreateOnly, "Preserve an existing entry and leave it in place on deletion. Defaults to false.")
 	an.Describe(&a.User, "The account the service belongs to and runs as.")
 	an.Describe(&a.Name, "The unit's name, without .service.")
 	an.Describe(&a.Unit, "The unit file's content. A missing final newline is added. User= and Group= do not belong in it.")
@@ -232,6 +235,9 @@ func settleUserUnit(ctx context.Context, m *machine, wanted SystemdUserUnitState
 
 // Create writes, enables and starts as declared, and turns lingering on; the id is user/name.
 func (SystemdUserUnit) Create(ctx context.Context, req infer.CreateRequest[SystemdUserUnitArgs]) (infer.CreateResponse[SystemdUserUnitState], error) {
+	if deref(req.Inputs.CreateOnly) {
+		return createOnlySystemdUserUnit(ctx, req.Inputs, req.DryRun)
+	}
 	wanted := userUnitWanted(req.Inputs)
 	id := userUnitID(wanted.User, wanted.Name)
 	if req.DryRun {
@@ -250,6 +256,9 @@ func (SystemdUserUnit) Create(ctx context.Context, req infer.CreateRequest[Syste
 
 // Read reports the unit as the account's systemd has it; its file gone, it is forgotten.
 func (SystemdUserUnit) Read(ctx context.Context, req infer.ReadRequest[SystemdUserUnitArgs, SystemdUserUnitState]) (infer.ReadResponse[SystemdUserUnitArgs, SystemdUserUnitState], error) {
+	if createOnlyRead(req.ID, req.Inputs.CreateOnly, req.State.CreateOnly) {
+		return readOnlySystemdUserUnit(ctx, req)
+	}
 	user, name, ok := strings.Cut(req.ID, "/")
 	if !ok || user == "" || name == "" {
 		return infer.ReadResponse[SystemdUserUnitArgs, SystemdUserUnitState]{}, fmt.Errorf("a SystemdUserUnit's id is user/name, not %q", req.ID)
@@ -272,6 +281,13 @@ func (SystemdUserUnit) Read(ctx context.Context, req infer.ReadRequest[SystemdUs
 
 // Update settles the unit in place.
 func (SystemdUserUnit) Update(ctx context.Context, req infer.UpdateRequest[SystemdUserUnitArgs, SystemdUserUnitState]) (infer.UpdateResponse[SystemdUserUnitState], error) {
+	if deref(req.Inputs.CreateOnly) || deref(req.State.CreateOnly) {
+		if err := keepCreateOnly(req.Inputs.CreateOnly); err != nil {
+			return infer.UpdateResponse[SystemdUserUnitState]{}, err
+		}
+		result, err := createOnlySystemdUserUnit(ctx, req.Inputs, req.DryRun)
+		return infer.UpdateResponse[SystemdUserUnitState]{Output: result.Output}, err
+	}
 	wanted := userUnitWanted(req.Inputs)
 	wanted.WrittenDigest = req.State.WrittenDigest
 	if req.DryRun {
@@ -290,7 +306,10 @@ func (SystemdUserUnit) Update(ctx context.Context, req infer.UpdateRequest[Syste
 }
 
 // Diff: another account or name replaces (delete before replace); the rest updates.
-func (SystemdUserUnit) Diff(_ context.Context, req infer.DiffRequest[SystemdUserUnitArgs, SystemdUserUnitState]) (p.DiffResponse, error) {
+func (SystemdUserUnit) Diff(ctx context.Context, req infer.DiffRequest[SystemdUserUnitArgs, SystemdUserUnitState]) (p.DiffResponse, error) {
+	if deref(req.Inputs.CreateOnly) || deref(req.State.CreateOnly) {
+		return diffOnlySystemdUserUnit(ctx, req)
+	}
 	old, wanted := req.State, userUnitWanted(req.Inputs)
 	changed := userUnitActsNeeded(&old, wanted) != (unitActs{}) || !old.Linger
 	var replaces []string
@@ -306,6 +325,9 @@ func (SystemdUserUnit) Diff(_ context.Context, req infer.DiffRequest[SystemdUser
 // Delete stops and disables the unit and removes its file if it is still the one that was written.
 // Lingering stays on, because other services of the account may rely on it.
 func (SystemdUserUnit) Delete(ctx context.Context, req infer.DeleteRequest[SystemdUserUnitState]) (infer.DeleteResponse, error) {
+	if createOnlyRead(req.ID, nil, req.State.CreateOnly) {
+		return infer.DeleteResponse{}, nil
+	}
 	m, err := machineFrom(ctx)
 	if err != nil {
 		return infer.DeleteResponse{}, err

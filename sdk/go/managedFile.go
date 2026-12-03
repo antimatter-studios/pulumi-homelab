@@ -16,6 +16,7 @@ import (
 type ManagedFile struct {
 	pulumi.CustomResourceState
 
+	CreateOnly pulumi.BoolPtrOutput `pulumi:"createOnly"`
 	// SHA-256 in hex of the file's bytes: those written, or those observed by a read.
 	Digest        pulumi.StringOutput  `pulumi:"digest"`
 	Group         pulumi.StringOutput  `pulumi:"group"`
@@ -87,6 +88,8 @@ func (ManagedFileState) ElementType() reflect.Type {
 type managedFileArgs struct {
 	// The file's content. A missing final newline is added, as a here-document would.
 	Content string `pulumi:"content"`
+	// Seed missing entries and preserve existing entries, including on deletion. Defaults to false.
+	CreateOnly *bool `pulumi:"createOnly"`
 	// Owning group.
 	Group *string `pulumi:"group"`
 	// Octal, as it is written everywhere else: '0644'.
@@ -103,6 +106,8 @@ type managedFileArgs struct {
 type ManagedFileArgs struct {
 	// The file's content. A missing final newline is added, as a here-document would.
 	Content pulumi.StringInput
+	// Seed missing entries and preserve existing entries, including on deletion. Defaults to false.
+	CreateOnly pulumi.BoolPtrInput
 	// Owning group.
 	Group pulumi.StringPtrInput
 	// Octal, as it is written everywhere else: '0644'.
@@ -150,6 +155,10 @@ func (o ManagedFileOutput) ToManagedFileOutput() ManagedFileOutput {
 
 func (o ManagedFileOutput) ToManagedFileOutputWithContext(ctx context.Context) ManagedFileOutput {
 	return o
+}
+
+func (o ManagedFileOutput) CreateOnly() pulumi.BoolPtrOutput {
+	return o.ApplyT(func(v *ManagedFile) pulumi.BoolPtrOutput { return v.CreateOnly }).(pulumi.BoolPtrOutput)
 }
 
 // SHA-256 in hex of the file's bytes: those written, or those observed by a read.

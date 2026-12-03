@@ -17,6 +17,7 @@ export declare class Directory extends pulumi.CustomResource {
      * when multiple copies of the Pulumi SDK have been loaded into the same process.
      */
     static isInstance(obj: any): obj is Directory;
+    readonly createOnly: pulumi.Output<boolean | undefined>;
     readonly group: pulumi.Output<string>;
     /**
      * The four-digit mode, special bits and all: the shape stat answers in.
@@ -39,6 +40,10 @@ export declare class Directory extends pulumi.CustomResource {
  * The set of arguments for constructing a Directory resource.
  */
 export interface DirectoryArgs {
+    /**
+     * Seed missing entries and preserve existing entries, including on deletion. Defaults to false.
+     */
+    createOnly?: pulumi.Input<boolean>;
     /**
      * The owning group.
      */

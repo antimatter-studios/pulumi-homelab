@@ -49,6 +49,7 @@ class User extends pulumi.CustomResource {
             }
             resourceInputs["allowGroupRemoval"] = args ? args.allowGroupRemoval : undefined;
             resourceInputs["createHome"] = args ? args.createHome : undefined;
+            resourceInputs["createOnly"] = args ? args.createOnly : undefined;
             resourceInputs["group"] = args ? args.group : undefined;
             resourceInputs["groups"] = args ? args.groups : undefined;
             resourceInputs["home"] = args ? args.home : undefined;
@@ -59,6 +60,7 @@ class User extends pulumi.CustomResource {
         else {
             resourceInputs["allowGroupRemoval"] = undefined /*out*/;
             resourceInputs["createHome"] = undefined /*out*/;
+            resourceInputs["createOnly"] = undefined /*out*/;
             resourceInputs["group"] = undefined /*out*/;
             resourceInputs["groups"] = undefined /*out*/;
             resourceInputs["home"] = undefined /*out*/;

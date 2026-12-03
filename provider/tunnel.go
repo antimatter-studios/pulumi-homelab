@@ -33,18 +33,20 @@ type TunnelForward struct {
 
 // SshTunnelArgs are the inputs of an SshTunnel.
 type SshTunnelArgs struct {
-	To         string          `pulumi:"to"`
-	Port       *int            `pulumi:"port,optional"`
-	Identity   string          `pulumi:"identity"`
-	RunAs      string          `pulumi:"runAs"`
-	Forwards   []TunnelForward `pulumi:"forwards"`
-	RestartSec *float64        `pulumi:"restartSec,optional"`
-	Unit       *string         `pulumi:"unit,optional"`
-	Directory  *string         `pulumi:"directory,optional"`
+	ReadOnlyHome *bool           `pulumi:"readOnlyHome,optional"`
+	To           string          `pulumi:"to"`
+	Port         *int            `pulumi:"port,optional"`
+	Identity     string          `pulumi:"identity"`
+	RunAs        string          `pulumi:"runAs"`
+	Forwards     []TunnelForward `pulumi:"forwards"`
+	RestartSec   *float64        `pulumi:"restartSec,optional"`
+	Unit         *string         `pulumi:"unit,optional"`
+	Directory    *string         `pulumi:"directory,optional"`
 }
 
 // SshTunnelState is what is kept in state.
 type SshTunnelState struct {
+	ReadOnlyHome  *bool           `pulumi:"readOnlyHome,optional"`
 	To            string          `pulumi:"to"`
 	Port          int             `pulumi:"port"`
 	Identity      string          `pulumi:"identity"`
@@ -77,6 +79,7 @@ func (f *TunnelForward) Annotate(a infer.Annotator) {
 }
 
 func (s *SshTunnelArgs) Annotate(a infer.Annotator) {
+	a.Describe(&s.ReadOnlyHome, "Protect home directories from writes and require a pinned SSH host key without updating known_hosts. Defaults to false.")
 	a.Describe(&s.To, "Where the tunnel goes, as user@host.")
 	a.Describe(&s.Port, "The far end's ssh port.")
 	a.SetDefault(&s.Port, tunnelPort)
@@ -189,6 +192,7 @@ func unitNameFor(to string, port int) string {
 // resolvedTunnel is a declaration settled: defaults filled in and refusals raised.
 type resolvedTunnel struct {
 	To, Identity, RunAs, Unit, Directory string
+	ReadOnlyHome                         bool
 	Port                                 int
 	RestartSec                           float64
 	Forwards                             []TunnelForward
@@ -222,7 +226,7 @@ func resolveTunnel(args SshTunnelArgs) (resolvedTunnel, error) {
 		directory = *args.Directory
 	}
 	return resolvedTunnel{To: args.To, Port: port, Identity: args.Identity, RunAs: args.RunAs, Forwards: args.Forwards,
-		RestartSec: restartSec, Unit: unit, Directory: directory}, nil
+		RestartSec: restartSec, Unit: unit, Directory: directory, ReadOnlyHome: deref(args.ReadOnlyHome)}, nil
 }
 
 // execStart is the autossh command line: one connection carrying every forward.
@@ -230,6 +234,9 @@ func execStart(t resolvedTunnel) string {
 	parts := []string{"/usr/bin/autossh", "-M", "0", "-N",
 		"-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=3",
 		"-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-i", t.Identity, "-p", fmt.Sprint(t.Port)}
+	if t.ReadOnlyHome {
+		parts = append(parts, "-o", "StrictHostKeyChecking=yes", "-o", "UpdateHostKeys=no")
+	}
 	for _, f := range t.Forwards {
 		parts = append(parts, "-R", forwardFlag(f))
 	}
@@ -247,7 +254,11 @@ func tunnelUnit(t resolvedTunnel) string {
 		lines = append(lines, fmt.Sprintf("# %d -> %d%s", f.Remote, f.Local, what))
 	}
 	lines = append(lines, "After=network-online.target", "Wants=network-online.target", "",
-		"[Service]", "User="+t.RunAs, "Environment=AUTOSSH_GATETIME=0", "ExecStart="+execStart(t),
+		"[Service]", "User="+t.RunAs, "Environment=AUTOSSH_GATETIME=0")
+	if t.ReadOnlyHome {
+		lines = append(lines, "ProtectHome=read-only")
+	}
+	lines = append(lines, "ExecStart="+execStart(t),
 		"Restart=always", "RestartSec="+jscompat.FormatNumber(t.RestartSec), "",
 		"[Install]", "WantedBy=multi-user.target", "")
 	return strings.Join(lines, "\n")
@@ -260,6 +271,7 @@ type unitDeclaration struct {
 	Port                int
 	RestartSec          float64
 	Forwards            []TunnelForward
+	ReadOnlyHome        bool
 }
 
 var forwardComment = regexp.MustCompile(`^# (\d+) -> (\d+)(?: \((.*)\))?$`)
@@ -277,6 +289,7 @@ func declaredIn(file string) unitDeclaration {
 	}
 	labels := []*label{}
 	var exec []string
+	var protectHome string
 	for _, line := range strings.Split(file, "\n") {
 		if to, ok := strings.CutPrefix(line, "Description=Reverse tunnel to "); ok && d.To == "" {
 			d.To = to
@@ -292,8 +305,11 @@ func declaredIn(file string) unitDeclaration {
 			}
 		} else if command, ok := strings.CutPrefix(line, "ExecStart="); ok {
 			exec = strings.Fields(command)
+		} else if protection, ok := strings.CutPrefix(line, "ProtectHome="); ok {
+			protectHome = protection
 		}
 	}
+	sshOptions := make(map[string]string)
 	for at := 0; at+1 < len(exec); at++ {
 		switch exec[at] {
 		case "-i":
@@ -303,7 +319,18 @@ func declaredIn(file string) unitDeclaration {
 				d.Port = n
 			}
 		}
+		if option, ok := strings.CutPrefix(exec[at], "-o"); ok {
+			if option == "" {
+				option = exec[at+1]
+			}
+			key, value, ok := strings.Cut(option, "=")
+			key = strings.ToLower(key)
+			if _, seen := sshOptions[key]; ok && !seen {
+				sshOptions[key] = value
+			}
+		}
 	}
+	d.ReadOnlyHome = protectHome == "read-only" && sshOptions["stricthostkeychecking"] == "yes" && sshOptions["updatehostkeys"] == "no"
 	for _, f := range tunnel.ParseForwards(strings.Join(exec, "\n")) {
 		forward := TunnelForward{Remote: f.Remote, Local: f.Local}
 		if f.Bind != "" {
@@ -418,8 +445,14 @@ func probeCommand(t resolvedTunnel) string {
 	if t.Port != 22 {
 		far = fmt.Sprintf("[%s]:%d", far, t.Port)
 	}
+	known := as("ssh-keygen -F " + shellQuote(far) + " -q")
+	if t.ReadOnlyHome {
+		// Check the pinned key under the same read-only mounts as the tunnel.
+		known = "systemd-run --quiet --wait --pipe --collect -p ProtectHome=read-only --uid=" +
+			shellQuote(t.RunAs) + " -- /usr/bin/ssh-keygen -F " + shellQuote(far) + " -q"
+	}
 	return as("test -r "+shellQuote(t.Identity)) + " && echo identity || true; " +
-		as("ssh-keygen -F "+shellQuote(far)+" -q") + " && echo known || true"
+		known + " && echo known || true"
 }
 
 func settleTunnel(ctx context.Context, m *machine, args SshTunnelArgs) (SshTunnelState, error) {
@@ -509,6 +542,9 @@ func settleTunnel(ctx context.Context, m *machine, args SshTunnelArgs) (SshTunne
 func tunnelState(w resolvedTunnel, r *tunnelRead) SshTunnelState {
 	s := SshTunnelState{To: w.To, Port: w.Port, Identity: w.Identity, RunAs: w.RunAs, Forwards: w.Forwards,
 		RestartSec: w.RestartSec, Unit: w.Unit, Directory: w.Directory, Running: []TunnelForward{}}
+	if w.ReadOnlyHome {
+		s.ReadOnlyHome = onlyFlag()
+	}
 	if r != nil {
 		s.File, s.Active, s.Running, s.Restarts = r.file, r.active, r.running, r.restarts
 	}
@@ -579,9 +615,10 @@ func (SshTunnel) Read(ctx context.Context, req infer.ReadRequest[SshTunnelArgs, 
 	}
 	state := req.State
 	inputs := req.Inputs
+	declared := declaredIn(found.file)
+	state.ReadOnlyHome = nil
 	if state.Unit == "" {
 		// an import: what the inputs do not give is read back from the unit file, as written
-		declared := declaredIn(found.file)
 		state = SshTunnelState{To: inputs.To, Port: declared.Port, Identity: inputs.Identity, RunAs: inputs.RunAs,
 			Forwards: inputs.Forwards, RestartSec: declared.RestartSec}
 		if inputs.Port != nil {
@@ -613,6 +650,12 @@ func (SshTunnel) Read(ctx context.Context, req infer.ReadRequest[SshTunnelArgs, 
 			unit := req.ID
 			inputs = SshTunnelArgs{To: state.To, Port: &state.Port, Identity: state.Identity, RunAs: state.RunAs,
 				Forwards: state.Forwards, RestartSec: &state.RestartSec, Unit: &unit, Directory: &directory}
+		}
+	}
+	if declared.ReadOnlyHome {
+		state.ReadOnlyHome = onlyFlag()
+		if req.State.Unit == "" && inputs.ReadOnlyHome == nil {
+			inputs.ReadOnlyHome = onlyFlag()
 		}
 	}
 	state.Unit, state.Directory = req.ID, directory
@@ -658,6 +701,9 @@ func (SshTunnel) Diff(_ context.Context, req infer.DiffRequest[SshTunnelArgs, Ss
 		return p.DiffResponse{}, err
 	}
 	resp := p.DiffResponse{DeleteBeforeReplace: true, DetailedDiff: map[string]p.PropertyDiff{}}
+	if deref(old.ReadOnlyHome) != wanted.ReadOnlyHome {
+		resp.DetailedDiff["readOnlyHome"] = p.PropertyDiff{Kind: p.Update}
+	}
 	if old.File != tunnelUnit(wanted) || !old.Active || !sameForwards(old.Running, wanted.Forwards) {
 		resp.DetailedDiff["forwards"] = p.PropertyDiff{Kind: p.Update}
 	}

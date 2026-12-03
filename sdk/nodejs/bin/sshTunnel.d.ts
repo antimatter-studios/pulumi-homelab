@@ -31,6 +31,7 @@ export declare class SshTunnel extends pulumi.CustomResource {
     readonly forwards: pulumi.Output<outputs.provider.TunnelForward[]>;
     readonly identity: pulumi.Output<string>;
     readonly port: pulumi.Output<number>;
+    readonly readOnlyHome: pulumi.Output<boolean | undefined>;
     readonly restartSec: pulumi.Output<number>;
     /**
      * How many times systemd has restarted the unit.
@@ -76,6 +77,10 @@ export interface SshTunnelArgs {
      * The far end's ssh port.
      */
     port?: pulumi.Input<number>;
+    /**
+     * Protect home directories from writes and require a pinned SSH host key without updating known_hosts. Defaults to false.
+     */
+    readOnlyHome?: pulumi.Input<boolean>;
     /**
      * Seconds between restarts. At least 5: a tight loop of failing logins gets the address banned.
      */

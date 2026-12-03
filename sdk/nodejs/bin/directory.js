@@ -45,6 +45,7 @@ class Directory extends pulumi.CustomResource {
             if ((!args || args.path === undefined) && !opts.urn) {
                 throw new Error("Missing required property 'path'");
             }
+            resourceInputs["createOnly"] = args ? args.createOnly : undefined;
             resourceInputs["group"] = (_a = (args ? args.group : undefined)) !== null && _a !== void 0 ? _a : "root";
             resourceInputs["mode"] = (_b = (args ? args.mode : undefined)) !== null && _b !== void 0 ? _b : "0755";
             resourceInputs["owner"] = (_c = (args ? args.owner : undefined)) !== null && _c !== void 0 ? _c : "root";
@@ -53,6 +54,7 @@ class Directory extends pulumi.CustomResource {
             resourceInputs["sticky"] = args ? args.sticky : undefined;
         }
         else {
+            resourceInputs["createOnly"] = undefined /*out*/;
             resourceInputs["group"] = undefined /*out*/;
             resourceInputs["mode"] = undefined /*out*/;
             resourceInputs["owner"] = undefined /*out*/;

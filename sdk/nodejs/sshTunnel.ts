@@ -48,6 +48,7 @@ export class SshTunnel extends pulumi.CustomResource {
     public readonly forwards!: pulumi.Output<outputs.provider.TunnelForward[]>;
     public readonly identity!: pulumi.Output<string>;
     public readonly port!: pulumi.Output<number>;
+    public readonly readOnlyHome!: pulumi.Output<boolean | undefined>;
     public readonly restartSec!: pulumi.Output<number>;
     /**
      * How many times systemd has restarted the unit.
@@ -92,6 +93,7 @@ export class SshTunnel extends pulumi.CustomResource {
             resourceInputs["forwards"] = args ? args.forwards : undefined;
             resourceInputs["identity"] = args ? args.identity : undefined;
             resourceInputs["port"] = (args ? args.port : undefined) ?? 22;
+            resourceInputs["readOnlyHome"] = args ? args.readOnlyHome : undefined;
             resourceInputs["restartSec"] = (args ? args.restartSec : undefined) ?? 10;
             resourceInputs["runAs"] = args ? args.runAs : undefined;
             resourceInputs["to"] = args ? args.to : undefined;
@@ -108,6 +110,7 @@ export class SshTunnel extends pulumi.CustomResource {
             resourceInputs["forwards"] = undefined /*out*/;
             resourceInputs["identity"] = undefined /*out*/;
             resourceInputs["port"] = undefined /*out*/;
+            resourceInputs["readOnlyHome"] = undefined /*out*/;
             resourceInputs["restartSec"] = undefined /*out*/;
             resourceInputs["restarts"] = undefined /*out*/;
             resourceInputs["runAs"] = undefined /*out*/;
@@ -141,6 +144,10 @@ export interface SshTunnelArgs {
      * The far end's ssh port.
      */
     port?: pulumi.Input<number>;
+    /**
+     * Protect home directories from writes and require a pinned SSH host key without updating known_hosts. Defaults to false.
+     */
+    readOnlyHome?: pulumi.Input<boolean>;
     /**
      * Seconds between restarts. At least 5: a tight loop of failing logins gets the address banned.
      */
