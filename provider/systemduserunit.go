@@ -279,9 +279,23 @@ func (SystemdUserUnit) Read(ctx context.Context, req infer.ReadRequest[SystemdUs
 	return infer.ReadResponse[SystemdUserUnitArgs, SystemdUserUnitState]{ID: req.ID, Inputs: inputs, State: *actual}, nil
 }
 
-// Update settles the unit in place.
+// droppingCreateOnly is the one policy change made in place: a create-only unit becomes managed.
+func droppingCreateOnly(state, inputs *bool) bool {
+	return deref(state) && !deref(inputs)
+}
+
+// userUnitAsDeclared says whether the unit is already as declared, lingering included, so that
+// dropping createOnly needs nothing done on the machine.
+func userUnitAsDeclared(old, wanted SystemdUserUnitState) bool {
+	return old.Linger && old.User == wanted.User && old.Name == wanted.Name &&
+		userUnitActsNeeded(&old, wanted) == (unitActs{})
+}
+
+// Update settles the unit in place. Dropping createOnly hands the unit to the managed path: when
+// nothing else changed only the policy in state changes, otherwise the unit is settled as declared.
 func (SystemdUserUnit) Update(ctx context.Context, req infer.UpdateRequest[SystemdUserUnitArgs, SystemdUserUnitState]) (infer.UpdateResponse[SystemdUserUnitState], error) {
-	if deref(req.Inputs.CreateOnly) || deref(req.State.CreateOnly) {
+	dropping := droppingCreateOnly(req.State.CreateOnly, req.Inputs.CreateOnly)
+	if !dropping && (deref(req.Inputs.CreateOnly) || deref(req.State.CreateOnly)) {
 		if err := keepCreateOnly(req.Inputs.CreateOnly); err != nil {
 			return infer.UpdateResponse[SystemdUserUnitState]{}, err
 		}
@@ -290,6 +304,15 @@ func (SystemdUserUnit) Update(ctx context.Context, req infer.UpdateRequest[Syste
 	}
 	wanted := userUnitWanted(req.Inputs)
 	wanted.WrittenDigest = req.State.WrittenDigest
+	if dropping {
+		managed := false
+		wanted.CreateOnly = &managed
+		if userUnitAsDeclared(req.State, wanted) {
+			state := req.State
+			state.CreateOnly = &managed
+			return infer.UpdateResponse[SystemdUserUnitState]{Output: state}, nil
+		}
+	}
 	if req.DryRun {
 		if req.State.Linger {
 			userUnitActsNeeded(&req.State, wanted).reportPreview(ctx)
@@ -302,12 +325,18 @@ func (SystemdUserUnit) Update(ctx context.Context, req infer.UpdateRequest[Syste
 		return infer.UpdateResponse[SystemdUserUnitState]{}, err
 	}
 	state, err := settleUserUnit(ctx, m, wanted)
+	if dropping && state.Path == "" {
+		state.Path = req.State.Path
+	}
+	state.CreateOnly = wanted.CreateOnly
 	return infer.UpdateResponse[SystemdUserUnitState]{Output: state}, err
 }
 
-// Diff: another account or name replaces (delete before replace); the rest updates.
+// Diff: another account or name replaces (delete before replace); the rest updates. Dropping
+// createOnly is always an in-place update, reported along with whatever else changed.
 func (SystemdUserUnit) Diff(ctx context.Context, req infer.DiffRequest[SystemdUserUnitArgs, SystemdUserUnitState]) (p.DiffResponse, error) {
-	if deref(req.Inputs.CreateOnly) || deref(req.State.CreateOnly) {
+	dropping := droppingCreateOnly(req.State.CreateOnly, req.Inputs.CreateOnly)
+	if !dropping && (deref(req.Inputs.CreateOnly) || deref(req.State.CreateOnly)) {
 		return diffOnlySystemdUserUnit(ctx, req)
 	}
 	old, wanted := req.State, userUnitWanted(req.Inputs)
@@ -319,7 +348,11 @@ func (SystemdUserUnit) Diff(ctx context.Context, req infer.DiffRequest[SystemdUs
 	if old.Name != wanted.Name {
 		replaces = append(replaces, "name")
 	}
-	return diffOf(changed, true, replaces...), nil
+	diff := diffOf(changed || dropping, true, replaces...)
+	if dropping {
+		diff.DetailedDiff["createOnly"] = p.PropertyDiff{Kind: p.Update}
+	}
+	return diff, nil
 }
 
 // Delete stops and disables the unit and removes its file if it is still the one that was written.
