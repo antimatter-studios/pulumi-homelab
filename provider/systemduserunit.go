@@ -291,6 +291,23 @@ func userUnitAsDeclared(old, wanted SystemdUserUnitState) bool {
 		userUnitActsNeeded(&old, wanted) == (unitActs{})
 }
 
+// adoptUserUnitDigest gives a create-only unit that becomes managed the digest a provider write
+// would have recorded, so a later rename or delete removes it. It reads the unit and changes
+// nothing; when the file is gone or no longer holds the unit in state (edited outside Pulumi), no
+// digest is invented and deletion keeps warning and leaving the file in place.
+func adoptUserUnitDigest(ctx context.Context, s SystemdUserUnitState) (*string, error) {
+	m, err := machineFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	current, err := readUserUnit(ctx, m, s.User, s.Name)
+	if err != nil || current == nil || current.Unit != s.Unit {
+		return nil, err
+	}
+	digest := digestOf([]byte(s.Unit))
+	return &digest, nil
+}
+
 // Update settles the unit in place. Dropping createOnly hands the unit to the managed path: when
 // nothing else changed only the policy in state changes, otherwise the unit is settled as declared.
 func (SystemdUserUnit) Update(ctx context.Context, req infer.UpdateRequest[SystemdUserUnitArgs, SystemdUserUnitState]) (infer.UpdateResponse[SystemdUserUnitState], error) {
@@ -310,6 +327,13 @@ func (SystemdUserUnit) Update(ctx context.Context, req infer.UpdateRequest[Syste
 		if userUnitAsDeclared(req.State, wanted) {
 			state := req.State
 			state.CreateOnly = &managed
+			if state.WrittenDigest == nil && !req.DryRun {
+				digest, err := adoptUserUnitDigest(ctx, state)
+				if err != nil {
+					return infer.UpdateResponse[SystemdUserUnitState]{}, err
+				}
+				state.WrittenDigest = digest
+			}
 			return infer.UpdateResponse[SystemdUserUnitState]{Output: state}, nil
 		}
 	}

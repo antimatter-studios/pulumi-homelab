@@ -287,3 +287,79 @@ func TestSystemdUserUnitCreateOnlyStillGuarded(t *testing.T) {
 		t.Error("the create-only diff did not run")
 	}
 }
+
+// A create-only unit has no digest in state. Dropping createOnly adopts the digest of the unit when
+// the file still holds it, so a later managed rename removes the old file; when the file was edited
+// outside Pulumi, no digest is invented and deletion still leaves it in place.
+func TestSystemdUserUnitDropsCreateOnlyAdoptsDigest(t *testing.T) {
+	const id = "person/tool"
+	const unit = "[Service]\nExecStart=/bin/true\n"
+	const path = "/home/person/.config/systemd/user/tool.service"
+	urn := urnOf("SystemdUserUnit", "tool")
+	digest := digestOf([]byte(unit))
+
+	for _, tc := range []struct {
+		name     string
+		onDisk   string
+		adopted  bool
+		retained bool
+	}{
+		{name: "unchanged", onDisk: unit, adopted: true},
+		{name: "edited outside Pulumi", onDisk: unit + "Nice=5\n", retained: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			content := tc.onDisk
+			fake := remotetest.New().
+				When(contains2("systemctl --user show"), func(string) remotetest.Reply {
+					return remotetest.Reply{Stdout: "linger\n" + path + "\nUnitFileState=enabled ActiveState=active\n644\n#pulumi-homelab#\n" + content}
+				}, 0).
+				When(contains2("sha256sum"), func(command string) remotetest.Reply {
+					if !strings.Contains(command, digestOf([]byte(content))) {
+						return remotetest.Reply{Code: 11}
+					}
+					content = ""
+					return remotetest.Reply{}
+				}, 1)
+			s := configured(t, fake)
+			before := len(fake.Commands())
+			state := createOnlyUserUnitState(unit, "").Delete("writtenDigest")
+			inputs := userUnitInputs(unit, "tool", false)
+
+			preview, err := s.Update(p.UpdateRequest{ID: id, Urn: urn, State: state, Inputs: inputs, DryRun: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := preview.Properties.GetOk("writtenDigest"); ok || len(fake.Commands()) != before {
+				t.Errorf("the preview adopted a digest or ran commands: %v %q", preview.Properties, fake.Commands()[before:])
+			}
+			updated, err := s.Update(p.UpdateRequest{ID: id, Urn: urn, State: state, Inputs: inputs})
+			if err != nil {
+				t.Fatal(err)
+			}
+			out := updated.Properties
+			got, hasDigest := out.GetOk("writtenDigest")
+			if out.Get("createOnly").AsBool() || hasDigest != tc.adopted || (tc.adopted && got.AsString() != digest) {
+				t.Errorf("transition output %v; want digest adopted %t", out, tc.adopted)
+			}
+			for _, command := range fake.Commands()[before:] {
+				if !strings.Contains(command, "systemctl --user show") {
+					t.Errorf("the transition did more than read the unit: %q", command)
+				}
+			}
+
+			diff, err := s.Diff(p.DiffRequest{ID: id, Urn: urn, State: out, Inputs: userUnitInputs(unit, "renamed", false)})
+			if err != nil || diff.DetailedDiff["name"].Kind != p.UpdateReplace || !diff.DeleteBeforeReplace {
+				t.Fatalf("a managed rename must replace: %+v %v", diff, err)
+			}
+			if err := s.Delete(p.DeleteRequest{ID: id, Urn: urn, Properties: out}); err != nil {
+				t.Fatal(err)
+			}
+			if (content != "") != tc.retained {
+				t.Errorf("content after delete %q; want retained %t (commands %q)", content, tc.retained, fake.Commands())
+			}
+			if !tc.adopted && fake.Ran("sha256sum") {
+				t.Errorf("a unit without a digest was not simply left in place: %q", fake.Commands())
+			}
+		})
+	}
+}
