@@ -1,6 +1,7 @@
 package systemd
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -8,6 +9,8 @@ import (
 
 // EquivalentUnitFiles reports whether two systemd unit files differ only in formatting or
 // comments. It preserves sections, directive order, duplicate assignments, and value text.
+// A comment that carries a SHA-256 digest is not cosmetic: programs write one so that the service
+// restarts when a file it reads (firewall rules, a script, a config) changes.
 func EquivalentUnitFiles(a, b string) bool {
 	if a == b {
 		return true
@@ -20,6 +23,9 @@ func EquivalentUnitFiles(a, b string) bool {
 	return ok && slices.Equal(left, right)
 }
 
+// digestComment matches "sha256 <digest>" and "SHA-256: <digest>".
+var digestComment = regexp.MustCompile(`(?i)\bsha-?256:?\s+[0-9a-f]{64}\b`)
+
 func unitLines(text string) ([]string, bool) {
 	// Unusual encodings and line delimiters can affect how systemd reads the file.
 	text = strings.ReplaceAll(text, "\r\n", "\n")
@@ -28,7 +34,7 @@ func unitLines(text string) ([]string, bool) {
 	}
 	// The systemd config parser limits both physical and continued lines to LONG_LINE_MAX.
 	const maxLine = 1 << 20
-	var lines []string
+	var lines, digests []string
 	var pending strings.Builder
 	for line := range strings.SplitSeq(strings.TrimSuffix(text, "\n"), "\n") {
 		if len(line) >= maxLine {
@@ -36,6 +42,9 @@ func unitLines(text string) ([]string, bool) {
 		}
 		trimmed := strings.TrimLeft(line, " \t")
 		if strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, ";") {
+			if digest := digestComment.FindString(trimmed); digest != "" {
+				digests = append(digests, digest)
+			}
 			continue
 		}
 		if pending.Len()+len(line) >= maxLine {
@@ -59,5 +68,5 @@ func unitLines(text string) ([]string, bool) {
 			lines = append(lines, line)
 		}
 	}
-	return lines, pending.Len() == 0
+	return append(lines, digests...), pending.Len() == 0
 }

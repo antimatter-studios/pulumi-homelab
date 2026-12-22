@@ -1,7 +1,9 @@
 import json
 import os
+import socket
 import tempfile
 import unittest
+from unittest import mock
 
 import watchdog as w
 
@@ -35,6 +37,33 @@ class Ports(unittest.TestCase):
         ok, said = w.check_ports({'ports': [1]})
         self.assertFalse(ok)
         self.assertIn('not listening: 1', said)
+
+
+class Connect(unittest.TestCase):
+    def setUp(self):
+        self.server = socket.create_server(('127.0.0.1', 0))
+        self.addCleanup(self.server.close)
+        self.port = self.server.getsockname()[1]
+
+    def test_an_open_port_is_healthy(self):
+        ok, said = w.check_connect({'host': '127.0.0.1', 'ports': [self.port]})
+        self.assertTrue(ok, said)
+
+    def test_one_refused_port_is_a_failure_and_is_named(self):
+        with socket.create_server(('127.0.0.1', 0)) as gone:
+            closed = gone.getsockname()[1]
+        ok, said = w.check_connect({'host': '127.0.0.1', 'ports': [self.port, closed]})
+        self.assertFalse(ok)
+        self.assertIn(str(closed), said)
+        self.assertNotIn(str(self.port), said)
+
+
+class CannotRun(unittest.TestCase):
+    def test_a_check_that_cannot_run_is_neither_healthy_nor_a_failure(self):
+        self.assertIsNone(w.run_check({'kind': 'command', 'argv': ['/no/such/program']})[0])
+
+    def test_a_command_that_hangs_is_a_failure(self):
+        self.assertFalse(w.check_command({'argv': ['sleep', '5'], 'timeoutSeconds': 0.1})[0])
 
 
 class Actions(unittest.TestCase):
@@ -71,6 +100,85 @@ class Decision(unittest.TestCase):
     def test_the_escalation_comes_after_the_actions_have_had_their_chance(self):
         self.assertEqual(w.should_act(2, 0, 0, 3, 2), 'act')
         self.assertEqual(w.should_act(2, 0, 3, 3, 2), 'escalate')
+
+
+    def test_without_an_escalation_the_action_is_tried_again_after_its_cooldown(self):
+        self.assertEqual(w.should_act(2, 0, 9, 3, 2, can_escalate=False), 'act')
+
+    def test_the_wait_doubles_up_to_its_maximum(self):
+        self.assertEqual([w.cooldown_after(n, 300, 3600) for n in range(1, 7)], [300, 600, 1200, 2400, 3600, 3600])
+        self.assertEqual(w.cooldown_after(10 ** 6, 300, 3600), 3600)
+
+
+class Backoff(unittest.TestCase):
+    def simulate(self, ok_at, hours, **settings):
+        """The times of the actions over `hours`, checking once a minute."""
+        d, acted = w.Decider({**w.DEFAULTS, **settings}, can_escalate=False), []
+        for now in range(0, hours * 3600, 60):
+            if ok_at(now, acted):
+                d.healthy(now)
+            elif d.failed(now) != 'none':
+                acted.append(now)
+                d.acted(now)
+        return acted
+
+    def test_a_healthy_machine_is_never_touched(self):
+        self.assertEqual(self.simulate(lambda now, acted: True, 48), [])
+
+    def test_short_blips_are_never_acted_on(self):
+        self.assertEqual(self.simulate(lambda now, acted: now % 600 >= 180, 48, missesBeforeAction=4), [])
+
+    def test_a_repair_that_never_helps_backs_off_to_the_maximum(self):
+        acted = self.simulate(lambda now, acted: False, 24)
+        gaps = [b - a for a, b in zip(acted, acted[1:])]
+        self.assertEqual(gaps[:4], [300, 600, 1200, 2400])
+        self.assertEqual(set(gaps[4:]), {3600})
+
+    def test_a_repair_that_holds_only_briefly_backs_off_too(self):
+        acted = self.simulate(lambda now, acted: bool(acted) and now - acted[-1] < 240, 24)
+        gaps = [b - a for a, b in zip(acted, acted[1:])]
+        self.assertEqual(gaps, sorted(gaps))
+        self.assertGreaterEqual(gaps[-1], 3600)
+
+    def test_a_repair_that_holds_clears_the_back_off(self):
+        d = w.Decider({**w.DEFAULTS}, can_escalate=False)
+        d.failed(0), d.failed(60), d.acted(60)
+        d.healthy(120)
+        self.assertEqual(d.actions_taken, 1)
+        d.healthy(120 + 300)
+        self.assertEqual(d.actions_taken, 0)
+
+
+class Loop(unittest.TestCase):
+    def run_loop(self, answers):
+        """main() over these check answers, with the commands it would have run."""
+        clock, ran, answers = [0.0], [], iter(answers)
+
+        def sleep(seconds):
+            clock[0] += seconds
+
+        def check(_):
+            try:
+                return next(answers), 'said'
+            except StopIteration:
+                raise KeyboardInterrupt
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, 'config.json')
+            with open(path, 'w', encoding='utf-8') as handle:
+                json.dump({'check': {'kind': 'connect', 'ports': [1]}, 'action': {'kind': 'run', 'argv': ['repair']}}, handle)
+            with mock.patch.object(w, 'run_check', check), mock.patch.object(w.time, 'sleep', sleep), \
+                    mock.patch.object(w.time, 'monotonic', lambda: clock[0]), \
+                    mock.patch.object(w, 'run_command', lambda argv, name: ran.append(argv) or 0), \
+                    mock.patch.object(w, 'log'), self.assertRaises(KeyboardInterrupt):
+                w.main(['--config', path])
+        return ran
+
+    def test_healthy_and_unknown_answers_run_nothing(self):
+        self.assertEqual(self.run_loop([True] * 50 + [None] * 50 + [False] + [True] * 5), [])
+
+    def test_a_believed_failure_runs_the_action_once_per_cooldown(self):
+        self.assertEqual(self.run_loop([False, False, False, False]), [['repair']])
 
 
 class Check(unittest.TestCase):

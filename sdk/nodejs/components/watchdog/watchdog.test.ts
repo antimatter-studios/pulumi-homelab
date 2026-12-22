@@ -7,7 +7,7 @@ import { WATCHDOG_SCRIPT } from './script';
 
 const INGRESS: WatchdogArgs = {
   name: 'ingress-watchdog',
-  check: { kind: 'ports', ports: [80, 443, 2222] },
+  check: { kind: 'connect', ports: [80, 443, 2222] },
   action: { kind: 'deletePods', namespace: 'kube-system', label: 'svccontroller.k3s.cattle.io/svcname=traefik', thisNode: true },
   escalate: { kind: 'restartUnit', unit: 'k3s-agent' },
   after: ['k3s-agent.service'],
@@ -36,6 +36,17 @@ describe('the unit', () => {
     expect(unit).toContain('Restart=always');
   });
 
+  it('changes a setting when the config changes, so the running service is restarted with it', () => {
+    const digest = (unit: string) => /^Environment=WATCHDOG_SHA256=([0-9a-f]{64})$/m.exec(unit)?.[1];
+    const before = digest(watchdogUnit(INGRESS));
+    expect(before).toBeDefined();
+    expect(digest(watchdogUnit({ ...INGRESS, cooldownSeconds: 600 }))).not.toBe(before);
+  });
+
+  it('takes the name the cluster knows the machine by', () => {
+    expect(watchdogUnit({ ...INGRESS, node: 's2' })).toContain('Environment=NODE_NAME=s2\n');
+  });
+
   it('comes up after what it watches, so it never repairs a machine mid-start', () => {
     expect(watchdogUnit(INGRESS)).toContain('After=network-online.target k3s-agent.service');
   });
@@ -55,7 +66,7 @@ describe('the unit', () => {
 describe('the config', () => {
   it('is the check, the action and the timings, and nothing else', () => {
     expect(JSON.parse(watchdogConfig(INGRESS))).toEqual({
-      check: { kind: 'ports', ports: [80, 443, 2222] },
+      check: { kind: 'connect', ports: [80, 443, 2222] },
       action: { kind: 'deletePods', namespace: 'kube-system', label: 'svccontroller.k3s.cattle.io/svcname=traefik', thisNode: true },
       escalate: { kind: 'restartUnit', unit: 'k3s-agent' },
       log: 'ingress-watchdog',
@@ -91,7 +102,7 @@ describe('the runner', () => {
   });
 
   it('knows the check and action kinds the types offer, and no others', () => {
-    for (const kind of ['ports', 'http', 'unit', 'command']) expect(WATCHDOG_SCRIPT).toContain(`'${kind}': check_`);
+    for (const kind of ['ports', 'connect', 'http', 'unit', 'command']) expect(WATCHDOG_SCRIPT).toContain(`'${kind}': check_`);
     for (const kind of ['deletePods', 'restartUnit', 'run']) expect(WATCHDOG_SCRIPT).toContain(`'${kind}'`);
     expect(WATCHDOG_SCRIPT).not.toContain('shell=True');
   });

@@ -1,5 +1,5 @@
+import { createHash } from 'node:crypto';
 import * as pulumi from '@pulumi/pulumi';
-import { AptPackages } from '../../aptPackages';
 import { Directory } from '../../directory';
 import { ManagedFile } from '../../managedFile';
 import { SystemdUnit } from '../../systemdUnit';
@@ -18,12 +18,14 @@ import { WATCHDOG_SCRIPT } from './script';
  *
  * - one machine, never a cluster: a check must not repair somebody else's machine from here;
  * - a failure is believed only after `missesBeforeAction` in a row, so an upgrade is never fought;
- * - the action runs at most once per `cooldownSeconds`, and after `escalateAfter` actions that did not
+ * - after an action nothing runs for `cooldownSeconds`, doubled for every action that did not last, up
+ *   to `maxCooldownSeconds`, so a repair that does not help is never a loop;
+ * - after `escalateAfter` actions that did not
  *   help, the `escalate` action runs instead — the escalation is opt-in, never a quiet second repair;
  * - every action is printed with its argv before it runs, so the journal is the record.
  *
  * 2026-12-22: every public name in antimatter-vps went dark while all four nodes were Ready and
- * Traefik was healthy, because ServiceLB's hostPorts were not listening on any node. Deleting the
+ * Traefik was healthy, because ServiceLB's hostPorts answered on no node. Deleting the
  * `svclb-traefik-*` pods brought them back at once, so that is the action a project gives this
  * component: `{ kind: 'deletePods', namespace: 'kube-system', label: '...svcname=traefik', thisNode: true }`.
  */
@@ -32,6 +34,9 @@ import { WATCHDOG_SCRIPT } from './script';
 export type WatchdogCheck =
     /** Wildcard listeners on these TCP ports, from /proc/net/tcp{,6} — the kernel's own answer. */
     | { kind: 'ports'; ports: number[] }
+    /** A TCP connection to each port, on the machine's own address unless `host` is given. The check for
+     * a Kubernetes hostPort, which is a NAT rule and never a listening socket. */
+    | { kind: 'connect'; ports: number[]; host?: string; timeoutSeconds?: number }
     /** A URL that must answer with this status (200 unless given). */
     | { kind: 'http'; url: string; expect?: number; timeoutSeconds?: number }
     /** A systemd unit (system) that must be active. */
@@ -60,7 +65,13 @@ export interface WatchdogArgs {
     missesBeforeAction?: number;
     settleSeconds?: number;
     cooldownSeconds?: number;
+    /** The longest the doubling cooldown gets: an hour unless given. */
+    maxCooldownSeconds?: number;
     escalateAfter?: number;
+    /** The off switch: false leaves everything installed, with the unit stopped and disabled. */
+    enabled?: boolean;
+    /** The machine's name as the cluster knows it, for `thisNode`. Its hostname unless given. */
+    node?: string;
     /** The units this must come up after: what it watches, usually. */
     after?: string[];
     /** One line for `Description=`. */
@@ -83,14 +94,15 @@ export function watchdogConfig(args: WatchdogArgs): string {
     const config: Record<string, unknown> = { check: args.check };
     if (args.action) config.action = args.action;
     if (args.escalate) config.escalate = args.escalate;
-    for (const key of ['intervalSeconds', 'missesBeforeAction', 'settleSeconds', 'cooldownSeconds', 'escalateAfter'] as const) {
+    for (const key of ['intervalSeconds', 'missesBeforeAction', 'settleSeconds', 'cooldownSeconds', 'maxCooldownSeconds', 'escalateAfter'] as const) {
         if (args[key] !== undefined) config[key] = args[key];
     }
     config.log = args.name;
     return JSON.stringify(config, null, 2) + '\n';
 }
 
-/** The unit: root, this machine's name in the environment, restarted when it dies. */
+/** The unit: root, this machine's name in the environment, restarted when it dies, and whenever the
+ * script or the config changes, because their digest is one of its settings. */
 export function watchdogUnit(args: WatchdogArgs): string {
     const paths = watchdogPaths(args.name);
     const after = ['network-online.target', ...(args.after ?? [])].join(' ');
@@ -101,7 +113,8 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-Environment=NODE_NAME=%H
+Environment=NODE_NAME=${args.node ?? '%H'}
+Environment=WATCHDOG_SHA256=${createHash('sha256').update(WATCHDOG_SCRIPT + watchdogConfig(args)).digest('hex')}
 ExecStart=/usr/bin/python3 ${paths.script} --config ${paths.config}
 Restart=always
 RestartSec=10
@@ -115,7 +128,9 @@ WantedBy=multi-user.target
 }
 
 /**
- * Install one watchdog on one machine: python3, its directory, the runner, the config and the unit.
+ * Install one watchdog on one machine: its directory, the runner, the config and the unit. The machine
+ * must have python3; it is not declared here, because removing a declared package purges it, and with it
+ * whatever else on the machine runs on Python.
  * Returns what it made, so the caller can order other resources after it.
  */
 export function watchdogResource(
@@ -126,7 +141,6 @@ export function watchdogResource(
 ): pulumi.Resource[] {
     const paths = watchdogPaths(args.name);
 
-    const packages = new AptPackages(`${name}-packages`, { names: ['python3'] }, { ...opts, provider });
     const directory = new Directory(`${name}-dir`, { path: paths.directory, mode: '0755' }, { ...opts, provider });
     const script = new ManagedFile(`${name}-script`, {
         path: paths.script, content: WATCHDOG_SCRIPT, mode: '0755', owner: 'root', group: 'root',
@@ -135,8 +149,8 @@ export function watchdogResource(
         path: paths.config, content: watchdogConfig(args), mode: '0644', owner: 'root', group: 'root',
     }, { ...opts, provider, dependsOn: [directory] });
     const unit = new SystemdUnit(`${name}-service`, {
-        name: args.name, unit: watchdogUnit(args), enabled: true, started: true,
-    }, { ...opts, provider, dependsOn: [packages, script, config] });
+        name: args.name, unit: watchdogUnit(args), enabled: args.enabled ?? true, started: args.enabled ?? true,
+    }, { ...opts, provider, dependsOn: [script, config] });
 
-    return [packages, directory, script, config, unit];
+    return [directory, script, config, unit];
 }
