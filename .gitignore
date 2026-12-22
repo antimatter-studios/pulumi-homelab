@@ -12,3 +12,7 @@ Pulumi.*.yaml
 
 # The Go provider plugin, built locally.
 provider/bin/
+
+# Python bytecode from the components' own unittest runs.
+__pycache__
+*.pyc

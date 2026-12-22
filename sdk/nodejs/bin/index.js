@@ -187,4 +187,5 @@ utilities.lazyLoad(exports, ["FluxApp", "ignoreRules"], () => require("./compone
 __exportStar(require("./components/flux/ready"), exports);
 __exportStar(require("./components/claude"), exports);
 __exportStar(require("./components/t3code"), exports);
+__exportStar(require("./components/watchdog"), exports);
 //# sourceMappingURL=index.js.map
