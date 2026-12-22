@@ -10,6 +10,12 @@ pulumi package gen-sdk "$bin" --language nodejs --out "$out"
 pulumi package gen-sdk "$bin" --language go --out "$out"
 # Carry the handwritten Go helpers and parity tests into the new module before resolving dependencies.
 cp "$root"/sdk/go/component_*.go "$out/go/"
+# The Go SDK embeds the watchdog's script the same way the Node.js SDK does, from one source.
+node -e '
+const fs = require("fs"), out = process.argv[1];
+const py = fs.readFileSync(process.argv[2], "utf8");
+fs.writeFileSync(out + "/component_watchdog_script.go", "// Code generated from sdk/nodejs/components/watchdog/watchdog.py by scripts/gen-sdk.sh; edit the script, not this copy.\n\npackage homelab\n\n// WatchdogScript is the runner every watchdog unit runs: one check and one action, driven by its config JSON.\nconst WatchdogScript = " + JSON.stringify(py) + "\n");
+' "$out/go" "$root/sdk/nodejs/components/watchdog/watchdog.py"
 mkdir -p "$out/go/testdata"
 cp "$root"/sdk/go/testdata/components-*.json "$out/go/testdata/"
 (
