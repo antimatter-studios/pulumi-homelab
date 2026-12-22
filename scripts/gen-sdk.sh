@@ -23,6 +23,13 @@ sdk="$out/nodejs"
 # The handwritten helpers are part of the SDK. Carry them, including their parity tests, into
 # the staging directory before compiling and replacing the generated package.
 cp -R "$root/sdk/nodejs/components" "$sdk/components"
+# The watchdog's script is embedded as a string for the compiled (CommonJS) SDK, which cannot read
+# a file beside itself: it is generated from watchdog.py here so the two cannot disagree.
+node -e '
+const fs = require("fs"), file = process.argv[1];
+const py = fs.readFileSync(file + "/watchdog.py", "utf8");
+fs.writeFileSync(file + "/script.ts", "// Generated from watchdog.py by scripts/gen-sdk.sh; edit watchdog.py, not this copy.\nexport const WATCHDOG_SCRIPT = " + JSON.stringify(py) + ";\n");
+' "$sdk/components/watchdog"
 cat >> "$sdk/index.ts" <<'EOF'
 
 export type { FluxAppArgs } from "./components/flux";
@@ -33,6 +40,7 @@ utilities.lazyLoad(exports, ["FluxApp", "ignoreRules"], () => require("./compone
 export * from "./components/flux/ready";
 export * from "./components/claude";
 export * from "./components/t3code";
+export * from "./components/watchdog";
 EOF
 # Consumers type-check these sources with their own compiler settings, and the generated
 # `isInstance` overrides a base-class member without saying so, which `noImplicitOverride` rejects.

@@ -113,3 +113,4 @@ export declare const ignoreRules: typeof import("./components/flux").ignoreRules
 export * from "./components/flux/ready";
 export * from "./components/claude";
 export * from "./components/t3code";
+export * from "./components/watchdog";

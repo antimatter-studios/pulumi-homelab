@@ -286,3 +286,4 @@ utilities.lazyLoad(exports, ["FluxApp", "ignoreRules"], () => require("./compone
 export * from "./components/flux/ready";
 export * from "./components/claude";
 export * from "./components/t3code";
+export * from "./components/watchdog";
