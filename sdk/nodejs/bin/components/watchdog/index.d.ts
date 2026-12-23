@@ -12,12 +12,14 @@ import type { Provider } from '../../provider';
  *
  * - one machine, never a cluster: a check must not repair somebody else's machine from here;
  * - a failure is believed only after `missesBeforeAction` in a row, so an upgrade is never fought;
- * - the action runs at most once per `cooldownSeconds`, and after `escalateAfter` actions that did not
+ * - after an action nothing runs for `cooldownSeconds`, doubled for every action that did not last, up
+ *   to `maxCooldownSeconds`, so a repair that does not help is never a loop;
+ * - after `escalateAfter` actions that did not
  *   help, the `escalate` action runs instead — the escalation is opt-in, never a quiet second repair;
  * - every action is printed with its argv before it runs, so the journal is the record.
  *
  * 2026-12-22: every public name in antimatter-vps went dark while all four nodes were Ready and
- * Traefik was healthy, because ServiceLB's hostPorts were not listening on any node. Deleting the
+ * Traefik was healthy, because ServiceLB's hostPorts answered on no node. Deleting the
  * `svclb-traefik-*` pods brought them back at once, so that is the action a project gives this
  * component: `{ kind: 'deletePods', namespace: 'kube-system', label: '...svcname=traefik', thisNode: true }`.
  */
@@ -27,6 +29,14 @@ export type WatchdogCheck =
 {
     kind: 'ports';
     ports: number[];
+}
+/** A TCP connection to each port, on the machine's own address unless `host` is given. The check for
+ * a Kubernetes hostPort, which is a NAT rule and never a listening socket. */
+ | {
+    kind: 'connect';
+    ports: number[];
+    host?: string;
+    timeoutSeconds?: number;
 }
 /** A URL that must answer with this status (200 unless given). */
  | {
@@ -78,7 +88,13 @@ export interface WatchdogArgs {
     missesBeforeAction?: number;
     settleSeconds?: number;
     cooldownSeconds?: number;
+    /** The longest the doubling cooldown gets: an hour unless given. */
+    maxCooldownSeconds?: number;
     escalateAfter?: number;
+    /** The off switch: false leaves everything installed, with the unit stopped and disabled. */
+    enabled?: boolean;
+    /** The machine's name as the cluster knows it, for `thisNode`. Its hostname unless given. */
+    node?: string;
     /** The units this must come up after: what it watches, usually. */
     after?: string[];
     /** One line for `Description=`. */
@@ -97,10 +113,13 @@ export declare function watchdogPaths(name: string): {
  * to guess. Pure, so the file can be asserted without a machine.
  */
 export declare function watchdogConfig(args: WatchdogArgs): string;
-/** The unit: root, this machine's name in the environment, restarted when it dies. */
+/** The unit: root, this machine's name in the environment, restarted when it dies, and whenever the
+ * script or the config changes, because their digest is one of its settings. */
 export declare function watchdogUnit(args: WatchdogArgs): string;
 /**
- * Install one watchdog on one machine: python3, its directory, the runner, the config and the unit.
+ * Install one watchdog on one machine: its directory, the runner, the config and the unit. The machine
+ * must have python3; it is not declared here, because removing a declared package purges it, and with it
+ * whatever else on the machine runs on Python.
  * Returns what it made, so the caller can order other resources after it.
  */
 export declare function watchdogResource(provider: Provider, name: string, args: WatchdogArgs, opts?: pulumi.CustomResourceOptions): pulumi.Resource[];
