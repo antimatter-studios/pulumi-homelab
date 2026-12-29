@@ -137,8 +137,8 @@ func importCreateCases() []importCreateCase {
 		{typ: "ProtectedFile", id: "/home/chris/.ssh/id_ed25519", machine: func(*testing.T) *remotetest.Runner {
 			const path = "/home/chris/.ssh/id_ed25519"
 			return remotetest.New().
-				On(asRoot(readProtectedCommand(path, "once")), remotetest.Reply{Stdout: "600 chris chris\n"}).
-				On(asRoot(readProtectedCommand(path, "always")), remotetest.Reply{Stdout: digestOf([]byte("k")) + "\n600 chris chris\n"})
+				On(asRoot(readFileCommand(path, false)), remotetest.Reply{Stdout: "600 chris chris\n"}).
+				On(asRoot(readFileCommand(path, true)), remotetest.Reply{Stdout: digestOf([]byte("k")) + "\n600 chris chris\n"})
 		}, declare: func(t *testing.T) map[string]property.Value {
 			source := filepath.Join(t.TempDir(), "key")
 			if err := os.WriteFile(source, []byte("k"), 0o600); err != nil {
