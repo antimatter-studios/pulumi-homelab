@@ -150,8 +150,8 @@ func TestProtectedFileLifecycle(t *testing.T) {
 		onDisk = fake.Calls[len(fake.Calls)-1].Stdin
 		return remotetest.Reply{}
 	}, 0)
-	fake.On(asRoot(readProtectedCommand(state.Path, "always")), remotetest.Reply{Stdout: digestOf([]byte(secret)) + "\n600 chris chris\n"})
-	fake.On(asRoot(readProtectedCommand(state.Path, "once")), remotetest.Reply{Stdout: "600 chris chris\n"})
+	fake.On(asRoot(readFileCommand(state.Path, true)), remotetest.Reply{Stdout: digestOf([]byte(secret)) + "\n600 chris chris\n"})
+	fake.On(asRoot(readFileCommand(state.Path, false)), remotetest.Reply{Stdout: "600 chris chris\n"})
 	fake.On(asRoot(refaceCommand(ProtectedFileState{Path: state.Path, Mode: "0600", Owner: "chris", Group: "chris"})), remotetest.Reply{})
 	digest := digestOf([]byte(secret))
 	fake.On(asRoot(writtenFileDeleteCommand(state.Path, &digest)), remotetest.Reply{})
@@ -325,8 +325,8 @@ func TestProtectedFileImport(t *testing.T) {
 	// a source that cannot be read proves nothing is fetched outside a diff under always
 	unreadable := fileSource(filepath.Join(dir, "absent"))
 	fake := remotetest.New().
-		On(asRoot(readProtectedCommand(path, "once")), remotetest.Reply{Stdout: "600 chris chris\n"}).
-		On(asRoot(readProtectedCommand(path, "always")), remotetest.Reply{Stdout: digestOf([]byte("k")) + "\n600 chris chris\n"})
+		On(asRoot(readFileCommand(path, false)), remotetest.Reply{Stdout: "600 chris chris\n"}).
+		On(asRoot(readFileCommand(path, true)), remotetest.Reply{Stdout: digestOf([]byte("k")) + "\n600 chris chris\n"})
 	s := configured(t, fake)
 
 	imported, err := s.Read(p.ReadRequest{ID: path, Urn: protectedURN})

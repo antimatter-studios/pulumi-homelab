@@ -1,6 +1,9 @@
 package homelab
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -30,11 +33,11 @@ type fakeDisk struct {
 
 func (d *fakeDisk) runner() *remotetest.Runner {
 	fake := remotetest.New()
-	fake.When(func(c string) bool { return c == asRoot(readFileCommand(d.path)) }, func(string) remotetest.Reply {
+	fake.When(func(c string) bool { return c == asRoot(readFileCommand(d.path, true)) }, func(string) remotetest.Reply {
 		if !d.exists {
 			return remotetest.Reply{Code: 9}
 		}
-		return remotetest.Reply{Stdout: d.stat + "\n" + d.content}
+		return remotetest.Reply{Stdout: digestOf([]byte(d.content)) + "\n" + d.stat + "\n"}
 	}, 0)
 	fake.When(func(c string) bool { return strings.Contains(c, "actual=$(sha256sum") }, func(c string) remotetest.Reply {
 		if !d.exists {
@@ -384,5 +387,22 @@ func TestManagedFileImportIgnoresReloadSystemd(t *testing.T) {
 		if err != nil || d.HasChanges {
 			t.Fatalf("reloadSystemd %v: import diff %+v %v", reload, d, err)
 		}
+	}
+}
+
+// The production shell returns a fixed amount of data even for a large package archive.
+func TestManagedFileReadsDigestWithoutSendingTheBody(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "an archive's content")
+	body := strings.Repeat("synthetic package content\x00", 60_000)
+	if err := os.WriteFile(file, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command("sh", "-c", readFileCommand(file, true)).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(string(out), "\n")
+	if len(lines) != 3 || lines[0] != digestOf([]byte(body)) || !strings.HasPrefix(lines[1], "600 ") || len(out) > 160 {
+		t.Fatalf("expected digest and stat, got %d bytes in %d lines", len(out), len(lines))
 	}
 }

@@ -143,22 +143,25 @@ func writeManagedFile(ctx context.Context, m *machine, w wantedFile) error {
 	return err
 }
 
-// actualFile is what the machine says is at a path.
+// actualFile is the file's metadata and digest, obtained without copying its body off the machine.
 type actualFile struct {
 	stat.FileStat
-	Content string
+	Digest string
 }
 
-// readFileCommand asks all four questions in one round trip, since a handshake costs far more than
-// the work: exit 9 is "no such file", said by the test rather than inferred from a message.
-func readFileCommand(path string) string {
+// readFileCommand asks for existence, attributes and optionally the digest in one round trip.
+func readFileCommand(path string, withDigest bool) string {
 	q := shell.Quote(path)
-	return fmt.Sprintf("test -f %s || exit 9; stat -c '%%a %%U %%G' %s && cat %s", q, q, q)
+	digest := ""
+	if withDigest {
+		digest = fmt.Sprintf(`digest=$(sha256sum < %s) || exit 1; printf '%%s\n' "${digest%%%% *}" || exit 1; `, q)
+	}
+	return fmt.Sprintf("test -f %s || exit 9; %sstat -c '%%a %%U %%G' %s", q, digest, q)
 }
 
 // readManagedFile reports what the machine has at path, or nil where there is no such file.
 func readManagedFile(ctx context.Context, m *machine, path string) (*actualFile, error) {
-	asked, err := m.ask(ctx, m.escalate(readFileCommand(path)))
+	asked, err := m.ask(ctx, m.escalate(readFileCommand(path, true)))
 	if err != nil {
 		return nil, err
 	}
@@ -168,8 +171,13 @@ func readManagedFile(ctx context.Context, m *machine, path string) (*actualFile,
 	if asked.code != 0 {
 		return nil, fmt.Errorf("could not read %s: %s", path, jscompat.Trim(asked.err))
 	}
-	first, rest, _ := strings.Cut(asked.out, "\n")
-	return &actualFile{FileStat: stat.ParseFileStat(first), Content: rest}, nil
+	digest, attributes, _ := strings.Cut(asked.out, "\n")
+	parsed, err := hex.DecodeString(digest)
+	info := stat.ParseFileStat(attributes)
+	if err != nil || len(parsed) != sha256.Size || info.Mode == "" || info.Owner == "" || info.Group == "" {
+		return nil, fmt.Errorf("could not read %s: invalid digest or file attributes", path)
+	}
+	return &actualFile{FileStat: info, Digest: digest}, nil
 }
 
 // writtenFileDeleteCommand checks the on-disk bytes without transmitting file contents.
@@ -286,7 +294,7 @@ func (ManagedFile) Read(ctx context.Context, req infer.ReadRequest[ManagedFileAr
 		state.ReloadSystemd = &reload
 	}
 	state.Path, state.Mode, state.Owner, state.Group = req.ID, actual.Mode, actual.Owner, actual.Group
-	state.Digest = digestOf([]byte(actual.Content))
+	state.Digest = actual.Digest
 	inputs := req.Inputs
 	if inputs.Path == "" {
 		// The content is left out: an import cannot know whether the program marks it secret, and
@@ -326,9 +334,9 @@ func (ManagedFile) Update(ctx context.Context, req infer.UpdateRequest[ManagedFi
 	if err != nil {
 		return infer.UpdateResponse[ManagedFileState]{}, err
 	}
-	same := current != nil && current.Content == fileBody(w.content) &&
-		current.Mode == w.mode && current.Owner == w.owner && current.Group == w.group
 	state := w.state()
+	same := current != nil && current.Digest == state.Digest &&
+		current.Mode == w.mode && current.Owner == w.owner && current.Group == w.group
 	state.WrittenDigest = req.State.WrittenDigest
 	if same {
 		// An import (no reloadSystemd yet) is not the provider's write, and stays unguarded.

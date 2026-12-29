@@ -63,8 +63,8 @@ func TestReadFileRealShell(t *testing.T) {
 		if err != nil || found == nil {
 			t.Fatalf("%+v %v", found, err)
 		}
-		if found.Content != "a=b\n" {
-			t.Fatalf("content %q", found.Content)
+		if found.Digest != digestOf([]byte("a=b\n")) {
+			t.Fatalf("digest %q", found.Digest)
 		}
 		// stat says 640 where the code says 0640, and comparing those is drift on every refresh
 		if found.Mode != "0640" {
@@ -86,14 +86,14 @@ func TestReadFileRealShell(t *testing.T) {
 			t.Fatal(err)
 		}
 		found, err := readManagedFile(ctx, m, path)
-		if err != nil || found == nil || found.Content != body {
+		if err != nil || found == nil || found.Digest != digestOf([]byte(body)) {
 			t.Fatalf("read back %+v, %v", found, err)
 		}
 	})
 }
 
 // More than 1 MB, written as root through sudo, arrives byte-exact with its newline added, mode
-// and owner set, no staged file left behind, and reads back byte for byte.
+// and owner set, no staged file left behind, and reads back the same digest.
 func TestWriteLargeFileRealShell(t *testing.T) {
 	d := startDebian(t)
 	ctx := t.Context()
@@ -126,7 +126,7 @@ func TestWriteLargeFileRealShell(t *testing.T) {
 				t.Fatalf("failed write left files behind: %q", got)
 			}
 			found, err := readManagedFile(ctx, m, w.path)
-			if err != nil || found == nil || found.Content != content+"\n" {
+			if err != nil || found == nil || found.Digest != digestOf([]byte(content+"\n")) {
 				t.Fatalf("read back %v", err)
 			}
 		})

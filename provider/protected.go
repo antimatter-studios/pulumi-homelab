@@ -226,16 +226,6 @@ func refaceCommand(s ProtectedFileState) string {
 	return "set -e; " + protectedAttributes(s)
 }
 
-// readProtectedCommand asks whether the file is there, its digest under always, and its stat line.
-func readProtectedCommand(path, enforce string) string {
-	q := shell.Quote(path)
-	digest := ""
-	if needsMaterial(enforce) {
-		digest = fmt.Sprintf(`digest=$(sha256sum < %s) || exit 1; printf '%%s\n' "${digest%%%% *}" || exit 1; `, q)
-	}
-	return fmt.Sprintf("test -f %s || exit 9; %sstat -c '%%a %%U %%G' %s", q, digest, q)
-}
-
 // Create fetches the material and writes it. A preview fetches nothing.
 func (ProtectedFile) Create(ctx context.Context, req infer.CreateRequest[ProtectedFileArgs]) (infer.CreateResponse[ProtectedFileState], error) {
 	w := wantedProtectedOf(req.Inputs)
@@ -285,7 +275,7 @@ func (ProtectedFile) Read(ctx context.Context, req infer.ReadRequest[ProtectedFi
 		// enforcement can be compared on the first preview without rewriting the file.
 		probeEnforce = "always"
 	}
-	asked, err := m.ask(ctx, m.escalate(readProtectedCommand(req.ID, probeEnforce)))
+	asked, err := m.ask(ctx, m.escalate(readFileCommand(req.ID, needsMaterial(probeEnforce))))
 	if err != nil {
 		return infer.ReadResponse[ProtectedFileArgs, ProtectedFileState]{}, err
 	}
