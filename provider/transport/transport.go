@@ -13,6 +13,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"strconv"
 	"sync"
@@ -84,12 +85,10 @@ type pin struct {
 type Transport struct {
 	cfg  Config
 	pins []pin
-	auth []ssh.AuthMethod
 	sem  chan struct{}
 
 	mu      sync.Mutex
 	clients []*ssh.Client // jump hosts, then the target last
-	agentNC net.Conn
 }
 
 // New validates cfg and returns a Transport. It does not connect.
@@ -136,22 +135,23 @@ func New(cfg Config) (*Transport, error) {
 
 // signers returns the keys from exactly the configured sources. Any problem
 // with a configured source is an error; nothing else is tried.
-func (t *Transport) signers() ([]ssh.Signer, error) {
+func (t *Transport) signers() ([]ssh.Signer, net.Conn, error) {
 	var out []ssh.Signer
+	var agentConn net.Conn
 	if t.cfg.AgentSocket != "" {
 		nc, err := net.DialTimeout("unix", t.cfg.AgentSocket, t.cfg.ConnectTimeout)
 		if err != nil {
-			return nil, fmt.Errorf("transport: ssh agent at %s is unreachable (%v): unlock trove or fix the agent", t.cfg.AgentSocket, err)
+			return nil, nil, fmt.Errorf("transport: ssh agent at %s is unreachable (%v): unlock trove or fix the agent", t.cfg.AgentSocket, err)
 		}
 		ag := agent.NewClient(nc)
 		ss, err := ag.Signers()
 		if err != nil {
 			nc.Close()
-			return nil, fmt.Errorf("transport: ssh agent at %s: listing keys: %v: unlock trove or fix the agent", t.cfg.AgentSocket, err)
+			return nil, nil, fmt.Errorf("transport: ssh agent at %s: listing keys: %v: unlock trove or fix the agent", t.cfg.AgentSocket, err)
 		}
 		if len(ss) == 0 {
 			nc.Close()
-			return nil, fmt.Errorf("transport: ssh agent at %s holds no keys: unlock trove or fix the agent", t.cfg.AgentSocket)
+			return nil, nil, fmt.Errorf("transport: ssh agent at %s holds no keys: unlock trove or fix the agent", t.cfg.AgentSocket)
 		}
 		if t.cfg.AgentKey != nil {
 			want := t.cfg.AgentKey.Marshal()
@@ -163,21 +163,24 @@ func (t *Transport) signers() ([]ssh.Signer, error) {
 			}
 			if len(only) == 0 {
 				nc.Close()
-				return nil, fmt.Errorf("transport: ssh agent at %s does not hold the identityFile key %s: unlock trove or fix the agent", t.cfg.AgentSocket, ssh.FingerprintSHA256(t.cfg.AgentKey))
+				return nil, nil, fmt.Errorf("transport: ssh agent at %s does not hold the identityFile key %s: unlock trove or fix the agent", t.cfg.AgentSocket, ssh.FingerprintSHA256(t.cfg.AgentKey))
 			}
 			ss = only
 		}
-		t.agentNC = nc
+		agentConn = nc
 		out = append(out, ss...)
 	}
 	if len(t.cfg.Identity) > 0 {
 		s, err := ssh.ParsePrivateKey(t.cfg.Identity)
 		if err != nil {
-			return nil, fmt.Errorf("transport: explicit identity: %w", err)
+			if agentConn != nil {
+				agentConn.Close()
+			}
+			return nil, nil, fmt.Errorf("transport: explicit identity: %w", err)
 		}
 		out = append(out, s)
 	}
-	return out, nil
+	return out, agentConn, nil
 }
 
 // pinNames is how known_hosts names hop: bare on port 22, else [host]:port.
@@ -254,13 +257,17 @@ func (t *Transport) client(ctx context.Context) (*ssh.Client, error) {
 	if n := len(t.clients); n > 0 {
 		return t.clients[n-1], nil
 	}
-	if t.auth == nil {
-		ss, err := t.signers()
-		if err != nil {
-			return nil, err
-		}
-		t.auth = []ssh.AuthMethod{ssh.PublicKeys(ss...)}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
+	ss, agentConn, err := t.signers()
+	if err != nil {
+		return nil, err
+	}
+	if agentConn != nil {
+		defer agentConn.Close()
+	}
+	auth := []ssh.AuthMethod{ssh.PublicKeys(ss...)}
 	var clients []*ssh.Client
 	fail := func(err error) (*ssh.Client, error) {
 		for i := len(clients) - 1; i >= 0; i-- {
@@ -272,7 +279,7 @@ func (t *Transport) client(ctx context.Context) (*ssh.Client, error) {
 	for i, hop := range t.cfg.Hops {
 		cc := &ssh.ClientConfig{
 			User:              hop.User,
-			Auth:              t.auth,
+			Auth:              auth,
 			HostKeyCallback:   t.hostKeyCallback(hop),
 			HostKeyAlgorithms: t.hostKeyAlgorithms(hop),
 			Timeout:           t.cfg.ConnectTimeout,
@@ -323,11 +330,7 @@ func (t *Transport) client(ctx context.Context) (*ssh.Client, error) {
 	target := clients[len(clients)-1]
 	go func() {
 		_ = target.Wait()
-		t.mu.Lock()
-		if len(t.clients) > 0 && t.clients[len(t.clients)-1] == target {
-			t.closeLocked()
-		}
-		t.mu.Unlock()
+		t.retire(target)
 	}()
 	return target, nil
 }
@@ -343,10 +346,6 @@ func (t *Transport) via(i int) string {
 // standard input. A non-zero exit is a result (code), not an error; err means
 // the transport itself failed or ctx ended.
 func (t *Transport) Run(ctx context.Context, command string, stdin []byte) (stdout, stderr []byte, code int, err error) {
-	c, err := t.client(ctx)
-	if err != nil {
-		return nil, nil, -1, err
-	}
 	select {
 	case t.sem <- struct{}{}:
 	case <-ctx.Done():
@@ -354,7 +353,7 @@ func (t *Transport) Run(ctx context.Context, command string, stdin []byte) (stdo
 	}
 	defer func() { <-t.sem }()
 
-	s, err := t.newSession(ctx, c)
+	s, err := t.openSession(ctx)
 	if err != nil {
 		return nil, nil, -1, err
 	}
@@ -383,6 +382,44 @@ func (t *Transport) Run(ctx context.Context, command string, stdin []byte) (stdo
 			return out.Bytes(), errb.Bytes(), ee.ExitStatus(), nil
 		}
 		return out.Bytes(), errb.Bytes(), -1, fmt.Errorf("transport: command on %s: %w", t.cfg.Hops[len(t.cfg.Hops)-1], werr)
+	}
+}
+
+// openSession redials a lost connection once, before an exec request has been sent.
+// Once Start has been called, losing the connection makes the outcome unknown.
+func (t *Transport) openSession(ctx context.Context) (*ssh.Session, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	c, err := t.client(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return t.sessionOn(ctx, c)
+}
+
+func (t *Transport) sessionOn(ctx context.Context, c *ssh.Client) (*ssh.Session, error) {
+	s, err := t.newSession(ctx, c)
+	if !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) {
+		return s, err
+	}
+	t.retire(c)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	c, err = t.client(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return t.newSession(ctx, c)
+}
+
+// A waiter for a dead route can run after somebody else has opened its replacement.
+func (t *Transport) retire(c *ssh.Client) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if n := len(t.clients); n > 0 && t.clients[n-1] == c {
+		t.closeLocked()
 	}
 }
 
@@ -419,11 +456,6 @@ func (t *Transport) Close() error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.closeLocked()
-	if t.agentNC != nil {
-		t.agentNC.Close()
-		t.agentNC = nil
-		t.auth = nil
-	}
 	return nil
 }
 

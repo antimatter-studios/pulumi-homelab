@@ -544,3 +544,39 @@ func TestAgentKeyNeedsAnAgent(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+func TestLostConnectionBeforeExecUsesTheReplacement(t *testing.T) {
+	user, pem := newKey(t)
+	d := startSSHD(t, user.PublicKey())
+	tr := newT(t, Config{
+		Hops: []Hop{d.hop("test")}, Identity: pem,
+		HostKeys: []string{d.pin()}, StrictHostKeyChecking: true,
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	old, err := tr.client(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+	_ = old.Wait()
+
+	// A queued call can already hold the old pointer when the TCP connection dies.
+	session, err := tr.sessionOn(ctx, old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	if out, err := session.Output("echo first"); err != nil || string(out) != "first\n" {
+		t.Fatalf("output %q, err %v", out, err)
+	}
+	tr.retire(old) // a delayed waiter must leave the new connection alone
+	if out, _, _ := run(t, tr, "echo second", nil); out != "second\n" {
+		t.Fatalf("output %q", out)
+	}
+	if got := d.conns.Load(); got != 2 {
+		t.Fatalf("connections = %d, want the original and a single replacement", got)
+	}
+}
