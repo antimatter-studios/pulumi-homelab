@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
@@ -34,6 +35,7 @@ type testSSHD struct {
 	sessions    atomic.Int32
 	maxSessions atomic.Int32
 	forwards    atomic.Int32
+	openDelay   time.Duration
 }
 
 func newKey(t *testing.T) (ssh.Signer, []byte) {
@@ -119,7 +121,12 @@ func (d *testSSHD) handle(nc net.Conn, cfg *ssh.ServerConfig) {
 	for nch := range chans {
 		switch nch.ChannelType() {
 		case "session":
-			go d.session(nch)
+			go func() {
+				if d.openDelay > 0 {
+					time.Sleep(d.openDelay)
+				}
+				d.session(nch)
+			}()
 		case "direct-tcpip":
 			go d.forward(nch)
 		default:
